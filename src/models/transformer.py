@@ -93,7 +93,7 @@ class TransformerForecaster(nn.Module):
             batch_first=True, # so inputs are in shape (batch, sequence, features) instead of (sequence, batch, features)
         )
         
-        self.encoder = nn.TransformerEncoder( # no need to have a mask here bc transformer is causal
+        self.encoder = nn.TransformerEncoder( # no causal mask needed: the input window only contains past observations (t-W+1..t), targets are never fed in
             encoder_layer, 
             num_layers=num_layers # number of stacked encoder layers
         )

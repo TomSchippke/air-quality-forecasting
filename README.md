@@ -102,7 +102,7 @@ Deep learning models are tuned using **Optuna** with Bayesian optimization:
 | Window size | `{6, 12, 18, 24}` | 6 | `{12, 18, 24, 30}` | 12 |
 | Attention heads | - | - | `{1, 2, 4, 8}` | 8 |
 
-**Random Forest** uses `GridSearchCV` with 5-fold cross-validation over `n_estimators`, `max_depth`, `min_samples_split`, `min_samples_leaf`, and `max_features`. Unlike the deep learning models, the RF search space is small and fully discrete (108 combinations), making exhaustive grid search practical — every configuration is evaluated, guaranteeing the optimum is found without relying on sampling heuristics.
+**Random Forest** uses `GridSearchCV` with a 5-split `TimeSeriesSplit` (expanding window, with a 6-hour gap between train and validation folds to avoid target overlap) over `n_estimators`, `max_depth`, `min_samples_split`, `min_samples_leaf`, and `max_features`. Unlike the deep learning models, the RF search space is small and fully discrete (108 combinations), making exhaustive grid search practical — every configuration is evaluated, guaranteeing the optimum is found without relying on sampling heuristics.
 
 <p align="center">
   <img src="results/figures/lstm_optuna_history.png" width="45%" alt="LSTM Optuna optimization history"/>

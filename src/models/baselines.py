@@ -7,13 +7,14 @@ import pandas as pd
 import os
 import joblib
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import GridSearchCV
+from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 
 def train_random_forest(
     X_test_train: pd.DataFrame, 
     y_test_train: pd.DataFrame, 
     random_state: int = 42,
     recall: bool = False,
+    horizon: int = 6,
     model_path: str = "results/models/random_forest_best.joblib",
     param_grid: dict[str, list[int]] = {
         'n_estimators': [100, 200, 500],
@@ -34,13 +35,18 @@ def train_random_forest(
     print(f"Starting random forest grid search...")
     print(f"=========================================")
 
+    # Expanding-window CV: each fold trains on the past and validates on the block right after it.
+    # The gap drops `horizon` rows between train and validation so the t+1..t+horizon targets
+    # of the last training rows do not overlap with the validation period.
+    tscv = TimeSeriesSplit(n_splits=5, gap=horizon)
+
     gs = GridSearchCV(
         estimator=RandomForestRegressor(
             random_state=random_state,
             criterion="squared_error"
         ),
         param_grid=param_grid,
-        cv=5,
+        cv=tscv,
         refit = True,
         scoring="neg_root_mean_squared_error",
         n_jobs=-1,

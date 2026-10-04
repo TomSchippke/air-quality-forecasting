@@ -95,6 +95,7 @@ print(f"=========================================")
 rf_model = train_random_forest(
     X_test_train=np.concatenate([X_train_rf, X_val_rf], axis=0),
     y_test_train=np.concatenate([y_train_rf, y_val_rf], axis=0),
+    horizon=HORIZON,
     recall=True # Force retraining since we changed the target to 6 horizons
 )
 
