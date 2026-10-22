@@ -196,18 +196,15 @@ The question here: **can a generic pretrained model, never trained on this data,
 
 ### Ablation: model size × covariates
 
-| Model | Covariates | RMSE (µg/m³) | MAE (µg/m³) | 80% band coverage | CPU inference time |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Timestral-5M | – | 44.03 | 23.95 | 79.5% | 5 s |
-| Timestral-209M | – | 43.37 | 23.35 | 79.8% | 74 s |
-| Timestral-5M | ✓ | 41.84 | 22.66 | 80.7% | 4 min |
-| **Timestral-209M** | ✓ | **41.27** | **21.93** | 82.3% | 1 h 51 min |
-
-*Inference on a 10-core Apple Silicon CPU (Apple's MPS GPU backend is not supported: Timestral computes its scaling statistics in float64).*
+| Model | Covariates | RMSE (µg/m³) | MAE (µg/m³)
+|---|:---:|:---:|:---:|
+| Timestral-5M | no | 44.03 | 23.95 |
+| Timestral-209M | no | 43.37 | 23.35 |
+| Timestral-5M | yes | 41.84 | 22.66 |
+| **Timestral-209M** | yes | **41.27** | **21.93** |
 
 - **Covariates matter more than size**: they lower RMSE by ~2 µg/m³, against ~0.6 for going from 5M to 209M parameters. This partially answers the multivariate vs. autoregressive question: exogenous features carry real signal beyond PM2.5's own history.
 - **With PM2.5 history alone**, Timestral already beats the Naive baseline and the LSTM, and the 209M matches the trained Transformer (43.37 vs 43.38).
-- **The 5M model gets most of the way** for a fraction of the cost: 41.84 RMSE in 4 minutes, against 1 h 51 for the 209M.
 
 ### Is the gain over the Random Forest real?
 
