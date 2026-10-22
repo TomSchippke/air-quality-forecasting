@@ -3,6 +3,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 import os
 
+# Timestral configuration shown in the figures (zero-shot, see src/timestral_eval.py).
+# Fixed a priori: largest model + covariates, i.e. the same information as the other models.
+TIMESTRAL_RUN = "timestral_209m_ctx512_cov"
+
 
 def main():
 
@@ -15,6 +19,13 @@ def main():
     print("Loading metrics from results/metrics.json...")
     with open("results/metrics.json", "r") as f:
         metrics = json.load(f)
+
+    # Add the Timestral zero-shot run if it has been evaluated
+    if os.path.exists("results/timestral_metrics.json"):
+        with open("results/timestral_metrics.json", "r") as f:
+            timestral_metrics = json.load(f)
+        if TIMESTRAL_RUN in timestral_metrics:
+            metrics["timestral"] = timestral_metrics[TIMESTRAL_RUN]
         
     # Sort models by RMSE (lowest to highest, meaning best to worst)
     sorted_metrics = sorted(metrics.items(), key=lambda item: item[1]["RMSE"])
@@ -62,6 +73,7 @@ def main():
         "Random Forest": ("results/predictions/rf_y_true.npy", "results/predictions/rf_y_pred.npy"),
         "LSTM": ("results/predictions/lstm_y_true.npy", "results/predictions/lstm_y_pred.npy"),
         "Transformer": ("results/predictions/transformer_y_true.npy", "results/predictions/transformer_y_pred.npy"),
+        "Timestral": (f"results/predictions/{TIMESTRAL_RUN}_y_true.npy", f"results/predictions/{TIMESTRAL_RUN}_y_pred.npy"),
     }
     
     model_colors = {
@@ -69,6 +81,7 @@ def main():
         "Random Forest": "#2ecc71",
         "LSTM": "#e74c3c",
         "Transformer": "#3498db",
+        "Timestral": "#9b59b6",
     }
     
     horizons = np.arange(1, 7)
@@ -271,6 +284,14 @@ def main():
         naive_pred_res = np.load("results/predictions/naive_y_pred.npy")[:, 0]
         naive_residuals = naive_pred_res - naive_true_res
         
+        # Load Timestral predictions (None if not evaluated yet)
+        try:
+            timestral_true_res = np.load(f"results/predictions/{TIMESTRAL_RUN}_y_true.npy")[:, 0]
+            timestral_pred_res = np.load(f"results/predictions/{TIMESTRAL_RUN}_y_pred.npy")[:, 0]
+            timestral_residuals = timestral_pred_res - timestral_true_res
+        except FileNotFoundError:
+            timestral_residuals = None
+
         # Load LSTM predictions
         try:
             lstm_true_res = np.load("results/predictions/lstm_y_true.npy")[:, 0]
@@ -280,8 +301,7 @@ def main():
             lstm_true_res = []
             lstm_residuals = []
         
-        plt.figure(figsize=(14, 10))
-        fig, axes = plt.subplots(2, 2, figsize=(14, 10), sharex=True, sharey=True)
+        fig, axes = plt.subplots(2, 3, figsize=(20, 10), sharex=True, sharey=True)
         axes = axes.flatten()
         
         # Plot Naive
@@ -308,6 +328,14 @@ def main():
         axes[3].axhline(0, color='black', linestyle='--', linewidth=2)
         axes[3].set_title("Transformer")
         axes[3].grid(True, alpha=0.3)
+
+        # Plot Timestral
+        if timestral_residuals is not None:
+            axes[4].scatter(timestral_true_res, timestral_residuals, alpha=0.4, label="Timestral", color="#9b59b6", s=15, edgecolors='none')
+        axes[4].axhline(0, color='black', linestyle='--', linewidth=2)
+        axes[4].set_title("Timestral (zero-shot)")
+        axes[4].grid(True, alpha=0.3)
+        axes[5].axis("off")
         
         fig.suptitle("Residual Analysis (1-hour ahead): Error vs True PM2.5 Value", fontsize=16, fontweight="bold")
         fig.text(0.5, 0.04, "True PM2.5 Value (µg/m³)", ha='center', fontsize=12, fontweight="bold")
@@ -320,7 +348,7 @@ def main():
         
         # 8. Residual Distribution (Histogram)
         print("Generating Residual Distribution histogram...")
-        fig, axes = plt.subplots(2, 2, figsize=(14, 10), sharex=True, sharey=True)
+        fig, axes = plt.subplots(2, 3, figsize=(20, 10), sharex=True, sharey=True)
         axes = axes.flatten()
         
         axes[0].hist(naive_residuals, bins=50, alpha=0.6, color="#95a5a6", edgecolor='black', density=True)
@@ -343,6 +371,13 @@ def main():
         axes[3].axvline(0, color='black', linestyle='--', linewidth=2)
         axes[3].set_title("Transformer")
         axes[3].grid(True, alpha=0.3)
+
+        if timestral_residuals is not None:
+            axes[4].hist(timestral_residuals, bins=50, alpha=0.6, color="#9b59b6", edgecolor='black', density=True)
+        axes[4].axvline(0, color='black', linestyle='--', linewidth=2)
+        axes[4].set_title("Timestral (zero-shot)")
+        axes[4].grid(True, alpha=0.3)
+        axes[5].axis("off")
         
         fig.suptitle("Distribution of Residuals (1-hour ahead)", fontsize=16, fontweight="bold")
         fig.text(0.5, 0.04, "Residual (Predicted - True)", ha='center', fontsize=12, fontweight="bold")
@@ -357,19 +392,21 @@ def main():
         print("Generating Residual Autocorrelation plot...")
         from statsmodels.graphics.tsaplots import plot_acf
         
-        fig, axes = plt.subplots(4, 1, figsize=(14, 16), sharex=True)
+        fig, axes = plt.subplots(5, 1, figsize=(14, 20), sharex=True)
         
         plot_acf(naive_residuals, lags=48, ax=axes[0], color="#95a5a6", title="Naive Residuals Autocorrelation")
         plot_acf(rf_residuals, lags=48, ax=axes[1], color="#2ecc71", title="Random Forest Residuals Autocorrelation")
         if len(lstm_residuals) > 0:
             plot_acf(lstm_residuals, lags=48, ax=axes[2], color="#e74c3c", title="LSTM Residuals Autocorrelation")
         plot_acf(transformer_residuals, lags=48, ax=axes[3], color="#3498db", title="Transformer Residuals Autocorrelation")
+        if timestral_residuals is not None:
+            plot_acf(timestral_residuals, lags=48, ax=axes[4], color="#9b59b6", title="Timestral (zero-shot) Residuals Autocorrelation")
         
         for ax in axes:
             ax.grid(True, alpha=0.3)
             ax.set_ylabel("Autocorrelation")
         
-        axes[3].set_xlabel("Lags (hours)")
+        axes[4].set_xlabel("Lags (hours)")
         plt.tight_layout()
         
         acf_plot_path = "results/figures/residuals/residuals_autocorrelation.png"
@@ -401,6 +438,31 @@ def main():
         print(f"Saved Naive Baseline predictions plot to {naive_plot_path}")
     except FileNotFoundError:
         print("Naive predictions not found. Skipping Naive plots.")
+
+    # 10. Timestral Predictions (median + 10%-90% quantile band)
+    print("Generating Timestral prediction plot...")
+    try:
+        timestral_true = np.load(f"results/predictions/{TIMESTRAL_RUN}_y_true.npy")
+        timestral_pred = np.load(f"results/predictions/{TIMESTRAL_RUN}_y_pred.npy")
+        timestral_q10 = np.load(f"results/predictions/{TIMESTRAL_RUN}_y_q10.npy")
+        timestral_q90 = np.load(f"results/predictions/{TIMESTRAL_RUN}_y_q90.npy")
+
+        plt.figure(figsize=(14, 6))
+        plt.fill_between(np.arange(200), timestral_q10[:200, 0], timestral_q90[:200, 0], color="red", alpha=0.15, label="10%-90% quantile band")
+        plt.plot(timestral_true[:200, 0], label="True PM2.5 (t+1)", color="blue", linewidth=1.5)
+        plt.plot(timestral_pred[:200, 0], label="Predicted PM2.5 (t+1, median)", color="red", linestyle="--", linewidth=1.5)
+        plt.title("Timestral (zero-shot): Real vs Predicted 1-hour ahead (First 200 hours)")
+        plt.xlabel("Hours")
+        plt.ylabel("PM2.5 (µg/m³)")
+        plt.legend()
+        plt.grid(True)
+
+        timestral_plot_path = "results/figures/predictions/timestral_predictions.png"
+        plt.savefig(timestral_plot_path)
+        plt.close()
+        print(f"Saved Timestral predictions plot to {timestral_plot_path}")
+    except FileNotFoundError:
+        print("Timestral predictions not found. Skipping Timestral plots.")
 
     print("=========================================")
     print("End of figure generation.")

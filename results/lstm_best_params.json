@@ -1,0 +1,7 @@
+{
+    "lr": 0.00011871557446105276,
+    "hidden_size": 64,
+    "num_layers": 1,
+    "dropout": 0.4559800136477275,
+    "window_size": 6
+}
