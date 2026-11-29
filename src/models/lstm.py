@@ -3,6 +3,8 @@ This is a simple LSTM model for time series forecasting.
 '''
 
 
+import copy
+import json
 import torch 
 import torch.nn as nn 
 import os
@@ -174,7 +176,7 @@ def train_lstm(
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             epoch_without_improvement = 0
-            best_state = model.state_dict()
+            best_state = copy.deepcopy(model.state_dict()) # deepcopy: state_dict() only holds references to the live weights
         else:
             epoch_without_improvement += 1
             if epoch_without_improvement >= patience:
@@ -288,7 +290,9 @@ def tune_lstm(
             patience=10,
             device=device,
             recall=False,
-            trial=trial
+            trial=trial,
+            # Scratch file: the default lstm_best.pth would be overwritten by the last trial
+            model_path="results/models/lstm_optuna_trial.pth"
         )
         return min(history["val_loss"])
 
@@ -297,6 +301,10 @@ def tune_lstm(
         pruner=optuna.pruners.MedianPruner(n_startup_trials=7, n_warmup_steps=10, interval_steps=1)
     )
     study.optimize(objective, n_trials=n_trials)
+    # Keep every finished trial, so that the best ones can be re-scored over several seeds (src.train --rescore-lstm-top-k)
+    finished = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+    with open("results/lstm_optuna_trials.json", "w") as f:
+        json.dump([{"number": t.number, "value": t.value, "params": t.params} for t in finished], f, indent=2)
 
     print("Best hyperparameters found by Optuna: ", study.best_params)
 

@@ -1,0 +1,458 @@
+[
+  {
+    "number": 0,
+    "value": 66.81642150878906,
+    "params": {
+      "lr": 0.00010709800225785072,
+      "hidden_size": 16,
+      "num_layers": 2,
+      "dropout": 0.3985798295868382,
+      "window_size": 6,
+      "weight_decay": 0.003788201038582843
+    }
+  },
+  {
+    "number": 1,
+    "value": 62.804813385009766,
+    "params": {
+      "lr": 2.4151678015404796e-05,
+      "hidden_size": 32,
+      "num_layers": 2,
+      "dropout": 0.4992094034434552,
+      "window_size": 18,
+      "weight_decay": 0.00036155770278714953
+    }
+  },
+  {
+    "number": 2,
+    "value": 62.77162170410156,
+    "params": {
+      "lr": 0.0009720834807700675,
+      "hidden_size": 32,
+      "num_layers": 4,
+      "dropout": 0.34722092694082285,
+      "window_size": 18,
+      "weight_decay": 0.00010451031522361091
+    }
+  },
+  {
+    "number": 3,
+    "value": 110.73731231689453,
+    "params": {
+      "lr": 1.3122727645703943e-06,
+      "hidden_size": 64,
+      "num_layers": 4,
+      "dropout": 0.4093213092767895,
+      "window_size": 6,
+      "weight_decay": 0.003708643776242157
+    }
+  },
+  {
+    "number": 4,
+    "value": 110.84197235107422,
+    "params": {
+      "lr": 1.4305588917880032e-06,
+      "hidden_size": 32,
+      "num_layers": 4,
+      "dropout": 0.3289420415922751,
+      "window_size": 24,
+      "weight_decay": 6.405860532658565e-05
+    }
+  },
+  {
+    "number": 5,
+    "value": 65.89601135253906,
+    "params": {
+      "lr": 8.048146463493096e-06,
+      "hidden_size": 64,
+      "num_layers": 3,
+      "dropout": 0.48094676654935475,
+      "window_size": 12,
+      "weight_decay": 0.0015721257677974092
+    }
+  },
+  {
+    "number": 6,
+    "value": 79.02519226074219,
+    "params": {
+      "lr": 3.7664776253650724e-06,
+      "hidden_size": 64,
+      "num_layers": 3,
+      "dropout": 0.42945214702887435,
+      "window_size": 6,
+      "weight_decay": 1.846233020406345e-05
+    }
+  },
+  {
+    "number": 7,
+    "value": 62.654335021972656,
+    "params": {
+      "lr": 0.002042838868332691,
+      "hidden_size": 16,
+      "num_layers": 3,
+      "dropout": 0.4200224346946735,
+      "window_size": 18,
+      "weight_decay": 2.8662255486823217e-05
+    }
+  },
+  {
+    "number": 10,
+    "value": 61.61458206176758,
+    "params": {
+      "lr": 0.009940014965089101,
+      "hidden_size": 16,
+      "num_layers": 1,
+      "dropout": 0.3045288378132674,
+      "window_size": 18,
+      "weight_decay": 1.0266960985976245e-05
+    }
+  },
+  {
+    "number": 11,
+    "value": 63.34954833984375,
+    "params": {
+      "lr": 0.008848322503395133,
+      "hidden_size": 16,
+      "num_layers": 1,
+      "dropout": 0.3024242074658731,
+      "window_size": 18,
+      "weight_decay": 1.1265757670014261e-05
+    }
+  },
+  {
+    "number": 12,
+    "value": 62.44473648071289,
+    "params": {
+      "lr": 0.0065095410723100405,
+      "hidden_size": 16,
+      "num_layers": 1,
+      "dropout": 0.3626005841684463,
+      "window_size": 18,
+      "weight_decay": 3.1912593251081813e-05
+    }
+  },
+  {
+    "number": 13,
+    "value": 66.05369567871094,
+    "params": {
+      "lr": 0.006882913913982895,
+      "hidden_size": 16,
+      "num_layers": 1,
+      "dropout": 0.36342433671346563,
+      "window_size": 18,
+      "weight_decay": 4.547805018310163e-05
+    }
+  },
+  {
+    "number": 14,
+    "value": 59.363338470458984,
+    "params": {
+      "lr": 0.0010102162368241991,
+      "hidden_size": 128,
+      "num_layers": 1,
+      "dropout": 0.30114396459706194,
+      "window_size": 24,
+      "weight_decay": 1.0485600072752036e-05
+    }
+  },
+  {
+    "number": 15,
+    "value": 57.675201416015625,
+    "params": {
+      "lr": 0.00040935981527475426,
+      "hidden_size": 128,
+      "num_layers": 1,
+      "dropout": 0.3001956338548606,
+      "window_size": 24,
+      "weight_decay": 1.2906530349542834e-05
+    }
+  },
+  {
+    "number": 16,
+    "value": 58.84663009643555,
+    "params": {
+      "lr": 0.0002527141396180572,
+      "hidden_size": 128,
+      "num_layers": 1,
+      "dropout": 0.32759754088024684,
+      "window_size": 24,
+      "weight_decay": 0.0002970546816637718
+    }
+  },
+  {
+    "number": 17,
+    "value": 60.73794174194336,
+    "params": {
+      "lr": 0.00016361013561035225,
+      "hidden_size": 128,
+      "num_layers": 1,
+      "dropout": 0.33157171088612303,
+      "window_size": 24,
+      "weight_decay": 0.0003195398791836352
+    }
+  },
+  {
+    "number": 18,
+    "value": 58.784297943115234,
+    "params": {
+      "lr": 0.00019249297011688607,
+      "hidden_size": 128,
+      "num_layers": 2,
+      "dropout": 0.3258614291503754,
+      "window_size": 24,
+      "weight_decay": 0.0004330931896303215
+    }
+  },
+  {
+    "number": 19,
+    "value": 60.52340316772461,
+    "params": {
+      "lr": 5.087259241883338e-05,
+      "hidden_size": 128,
+      "num_layers": 2,
+      "dropout": 0.37814261640212304,
+      "window_size": 24,
+      "weight_decay": 0.0009635092864352994
+    }
+  },
+  {
+    "number": 20,
+    "value": 59.16654586791992,
+    "params": {
+      "lr": 0.00042812031953782273,
+      "hidden_size": 128,
+      "num_layers": 2,
+      "dropout": 0.32124935185924397,
+      "window_size": 24,
+      "weight_decay": 0.0006861613784000422
+    }
+  },
+  {
+    "number": 21,
+    "value": 64.28504180908203,
+    "params": {
+      "lr": 0.000244981952256606,
+      "hidden_size": 128,
+      "num_layers": 1,
+      "dropout": 0.3357676123229619,
+      "window_size": 24,
+      "weight_decay": 0.00027008731278613653
+    }
+  },
+  {
+    "number": 22,
+    "value": 61.40446853637695,
+    "params": {
+      "lr": 7.78404336446853e-05,
+      "hidden_size": 128,
+      "num_layers": 1,
+      "dropout": 0.3507421291065397,
+      "window_size": 24,
+      "weight_decay": 0.00015752247101769983
+    }
+  },
+  {
+    "number": 23,
+    "value": 59.010841369628906,
+    "params": {
+      "lr": 0.000409173262033259,
+      "hidden_size": 128,
+      "num_layers": 2,
+      "dropout": 0.32015070187965594,
+      "window_size": 24,
+      "weight_decay": 0.0019154289688140481
+    }
+  },
+  {
+    "number": 24,
+    "value": 58.019996643066406,
+    "params": {
+      "lr": 0.0016463174186719142,
+      "hidden_size": 128,
+      "num_layers": 3,
+      "dropout": 0.3156647645506794,
+      "window_size": 24,
+      "weight_decay": 0.0007313776192737305
+    }
+  },
+  {
+    "number": 25,
+    "value": 60.513126373291016,
+    "params": {
+      "lr": 0.0027956065273865636,
+      "hidden_size": 128,
+      "num_layers": 3,
+      "dropout": 0.34708579527602934,
+      "window_size": 24,
+      "weight_decay": 0.0007006516019203353
+    }
+  },
+  {
+    "number": 26,
+    "value": 56.63538360595703,
+    "params": {
+      "lr": 0.001974357253905694,
+      "hidden_size": 128,
+      "num_layers": 3,
+      "dropout": 0.31171721396857943,
+      "window_size": 12,
+      "weight_decay": 0.007821429837639405
+    }
+  },
+  {
+    "number": 27,
+    "value": 60.149208068847656,
+    "params": {
+      "lr": 0.002126769649218548,
+      "hidden_size": 128,
+      "num_layers": 3,
+      "dropout": 0.3124415111840312,
+      "window_size": 12,
+      "weight_decay": 0.00728991524842366
+    }
+  },
+  {
+    "number": 28,
+    "value": 58.085105895996094,
+    "params": {
+      "lr": 0.0008230938515438558,
+      "hidden_size": 128,
+      "num_layers": 4,
+      "dropout": 0.3122009168395411,
+      "window_size": 12,
+      "weight_decay": 0.00927514766131859
+    }
+  },
+  {
+    "number": 29,
+    "value": 55.94155502319336,
+    "params": {
+      "lr": 0.004025507123116574,
+      "hidden_size": 128,
+      "num_layers": 3,
+      "dropout": 0.3709063346432286,
+      "window_size": 12,
+      "weight_decay": 0.0031338743679270756
+    }
+  },
+  {
+    "number": 30,
+    "value": 62.08185958862305,
+    "params": {
+      "lr": 0.004135419035280676,
+      "hidden_size": 32,
+      "num_layers": 3,
+      "dropout": 0.3825559612091752,
+      "window_size": 12,
+      "weight_decay": 0.0024901721002548627
+    }
+  },
+  {
+    "number": 31,
+    "value": 56.47088623046875,
+    "params": {
+      "lr": 0.0013567886333869447,
+      "hidden_size": 128,
+      "num_layers": 3,
+      "dropout": 0.44032025356143145,
+      "window_size": 12,
+      "weight_decay": 0.004710089536286512
+    }
+  },
+  {
+    "number": 32,
+    "value": 58.8278694152832,
+    "params": {
+      "lr": 0.003963908726432972,
+      "hidden_size": 128,
+      "num_layers": 3,
+      "dropout": 0.4352226804951965,
+      "window_size": 12,
+      "weight_decay": 0.005427292542568524
+    }
+  },
+  {
+    "number": 33,
+    "value": 60.6582145690918,
+    "params": {
+      "lr": 0.0005985693603187226,
+      "hidden_size": 128,
+      "num_layers": 4,
+      "dropout": 0.4514332786933174,
+      "window_size": 12,
+      "weight_decay": 0.0031188662912590205
+    }
+  },
+  {
+    "number": 34,
+    "value": 55.73038101196289,
+    "params": {
+      "lr": 0.001279078232640095,
+      "hidden_size": 64,
+      "num_layers": 3,
+      "dropout": 0.39406609185518426,
+      "window_size": 12,
+      "weight_decay": 0.0068010327451962106
+    }
+  },
+  {
+    "number": 35,
+    "value": 59.074249267578125,
+    "params": {
+      "lr": 0.001322072930682561,
+      "hidden_size": 64,
+      "num_layers": 3,
+      "dropout": 0.4026922656300164,
+      "window_size": 12,
+      "weight_decay": 0.009803621118975012
+    }
+  },
+  {
+    "number": 36,
+    "value": 55.86433029174805,
+    "params": {
+      "lr": 0.0037506701351509644,
+      "hidden_size": 64,
+      "num_layers": 3,
+      "dropout": 0.4485038648251515,
+      "window_size": 12,
+      "weight_decay": 0.005718925671298213
+    }
+  },
+  {
+    "number": 37,
+    "value": 59.548030853271484,
+    "params": {
+      "lr": 0.00417671490222386,
+      "hidden_size": 64,
+      "num_layers": 4,
+      "dropout": 0.49321290091091424,
+      "window_size": 12,
+      "weight_decay": 0.004948724075491785
+    }
+  },
+  {
+    "number": 38,
+    "value": 57.590694427490234,
+    "params": {
+      "lr": 0.003517927798254989,
+      "hidden_size": 64,
+      "num_layers": 3,
+      "dropout": 0.44410610104697645,
+      "window_size": 12,
+      "weight_decay": 0.0015412059094223292
+    }
+  },
+  {
+    "number": 39,
+    "value": 63.085289001464844,
+    "params": {
+      "lr": 0.0008003127812657886,
+      "hidden_size": 64,
+      "num_layers": 3,
+      "dropout": 0.4155424192719971,
+      "window_size": 12,
+      "weight_decay": 0.003035897683995581
+    }
+  }
+]

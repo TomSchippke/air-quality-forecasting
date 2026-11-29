@@ -1,0 +1,186 @@
+[
+  {
+    "trial": 13,
+    "optuna_val_RMSE": 48.32089614868164,
+    "val_RMSE_seeds": [
+      48.982234954833984,
+      48.474788665771484,
+      48.86466979980469
+    ],
+    "val_RMSE_mean": 48.77389780680338,
+    "val_RMSE_std": 0.21687953661867518,
+    "params": {
+      "lr": 0.00014602926681411152,
+      "d_model": 32,
+      "nhead": 2,
+      "num_layers": 2,
+      "dropout": 0.2449564008099904,
+      "window_size": 96,
+      "patch_len": 24,
+      "use_covariates": true,
+      "weight_decay": 1.670150089911589e-05,
+      "stride": 24
+    }
+  },
+  {
+    "trial": 17,
+    "optuna_val_RMSE": 48.37085723876953,
+    "val_RMSE_seeds": [
+      49.01066970825195,
+      48.360992431640625,
+      48.876285552978516
+    ],
+    "val_RMSE_mean": 48.749315897623696,
+    "val_RMSE_std": 0.2800132270351634,
+    "params": {
+      "lr": 0.0001873738949470878,
+      "d_model": 32,
+      "nhead": 2,
+      "num_layers": 3,
+      "dropout": 0.24012120635911666,
+      "window_size": 96,
+      "patch_len": 24,
+      "use_covariates": true,
+      "weight_decay": 2.665895653413298e-05,
+      "stride": 24
+    }
+  },
+  {
+    "trial": 25,
+    "optuna_val_RMSE": 48.47748947143555,
+    "val_RMSE_seeds": [
+      48.97599792480469,
+      49.87490463256836,
+      48.76255798339844
+    ],
+    "val_RMSE_mean": 49.20448684692383,
+    "val_RMSE_std": 0.4819987258823155,
+    "params": {
+      "lr": 0.00027496809199523803,
+      "d_model": 32,
+      "nhead": 2,
+      "num_layers": 3,
+      "dropout": 0.25338017522817596,
+      "window_size": 96,
+      "patch_len": 6,
+      "use_covariates": true,
+      "weight_decay": 2.0429306246834072e-05,
+      "stride": 6
+    }
+  },
+  {
+    "trial": 12,
+    "optuna_val_RMSE": 48.69887924194336,
+    "val_RMSE_seeds": [
+      49.06016540527344,
+      48.42603302001953,
+      48.84324264526367
+    ],
+    "val_RMSE_mean": 48.77648035685221,
+    "val_RMSE_std": 0.2631525196185705,
+    "params": {
+      "lr": 0.00011284875725205269,
+      "d_model": 32,
+      "nhead": 2,
+      "num_layers": 2,
+      "dropout": 0.23508257124545945,
+      "window_size": 96,
+      "patch_len": 24,
+      "use_covariates": true,
+      "weight_decay": 1.082427764462137e-05,
+      "stride": 24
+    }
+  },
+  {
+    "trial": 24,
+    "optuna_val_RMSE": 48.82777404785156,
+    "val_RMSE_seeds": [
+      48.794063568115234,
+      48.47169876098633,
+      48.811012268066406
+    ],
+    "val_RMSE_mean": 48.69225819905599,
+    "val_RMSE_std": 0.15611248914103004,
+    "params": {
+      "lr": 0.00017834020014345918,
+      "d_model": 32,
+      "nhead": 2,
+      "num_layers": 2,
+      "dropout": 0.2777167364342601,
+      "window_size": 96,
+      "patch_len": 24,
+      "use_covariates": true,
+      "weight_decay": 3.926027059007245e-05,
+      "stride": 24
+    }
+  },
+  {
+    "trial": 4,
+    "optuna_val_RMSE": 48.87553787231445,
+    "val_RMSE_seeds": [
+      49.249324798583984,
+      49.072364807128906,
+      48.793758392333984
+    ],
+    "val_RMSE_mean": 49.038482666015625,
+    "val_RMSE_std": 0.18752099836320596,
+    "params": {
+      "lr": 0.000467560915054592,
+      "d_model": 32,
+      "nhead": 2,
+      "num_layers": 2,
+      "dropout": 0.2154548483388159,
+      "window_size": 96,
+      "patch_len": 12,
+      "use_covariates": true,
+      "weight_decay": 1.4919573826026405e-05,
+      "stride": 6
+    }
+  },
+  {
+    "trial": 37,
+    "optuna_val_RMSE": 48.88731002807617,
+    "val_RMSE_seeds": [
+      49.20608901977539,
+      48.46604919433594,
+      48.793373107910156
+    ],
+    "val_RMSE_mean": 48.82183710734049,
+    "val_RMSE_std": 0.3027896797633541,
+    "params": {
+      "lr": 0.00014579228677665966,
+      "d_model": 32,
+      "nhead": 2,
+      "num_layers": 3,
+      "dropout": 0.17511775534785248,
+      "window_size": 96,
+      "patch_len": 24,
+      "use_covariates": true,
+      "weight_decay": 1.3893994687074315e-05,
+      "stride": 24
+    }
+  },
+  {
+    "trial": 31,
+    "optuna_val_RMSE": 48.89693832397461,
+    "val_RMSE_seeds": [
+      49.05274963378906,
+      48.44182586669922,
+      48.882415771484375
+    ],
+    "val_RMSE_mean": 48.79233042399088,
+    "val_RMSE_std": 0.25741469742237394,
+    "params": {
+      "lr": 0.00015482923599497548,
+      "d_model": 32,
+      "nhead": 2,
+      "num_layers": 2,
+      "dropout": 0.2341676134372939,
+      "window_size": 96,
+      "patch_len": 24,
+      "use_covariates": true,
+      "weight_decay": 1.758315918470977e-05,
+      "stride": 24
+    }
+  }
+]

@@ -1,3 +1,4 @@
+import argparse
 import torch
 import json
 import numpy as np
@@ -15,8 +16,8 @@ from src.data import (
     AirQualityLSTMDataset
 )
 from torch.utils.data import DataLoader
-from src.models.lstm import LSTMForecaster, train_lstm, tune_lstm
-from src.models.transformer import TransformerForecaster, train_transformer, tune_transformer
+from src.models.lstm import LSTMForecaster, tune_lstm
+from src.models.transformer import build_transformer, train_transformer, tune_transformer, target_stats_from_scalers, rescore_candidates, SeedEnsemble
 from src.models.baselines import train_random_forest
 from sklearn.metrics import mean_squared_error, mean_absolute_error
 
@@ -26,7 +27,35 @@ HORIZON = 6
 INCLUDE_PM10 = False
 TUNE_LSTM = True
 TUNE_TRANSFORMER = False
+NEED_PATCH = False # True: the Transformer section trains the patched Transformer (saved as "patch_transformer")
+TRAIN_LSTM = True # False: keep the saved LSTM model and results untouched
 FEATURE_TO_DROP = ["datetime", "station", "No", "day", "year"]
+
+# Command-line overrides, e.g. `python -m src.train --need-patch --tune-transformer --skip-lstm`
+parser = argparse.ArgumentParser()
+parser.add_argument("--need-patch", action="store_true", help="Train the patched Transformer instead of the point-wise one")
+parser.add_argument("--tune-transformer", action="store_true", help="Run Optuna for the (patched) Transformer")
+parser.add_argument("--skip-lstm", action="store_true", help="Do not retrain nor re-evaluate the LSTM")
+parser.add_argument("--skip-transformer", action="store_true", help="Do not retrain nor re-evaluate the (patched) Transformer")
+parser.add_argument("--rescore-top-k", type=int, default=0, help="Transformer: re-score the top-k saved Optuna trials over SEEDS and keep the best mean val RMSE")
+parser.add_argument("--rescore-lstm-top-k", type=int, default=0, help="LSTM: same re-scoring, from results/lstm_optuna_trials.json")
+parser.add_argument("--tune-lstm", action="store_true", help="Run Optuna for the LSTM, even with --rescore-lstm-top-k (then re-scores the new trials)")
+parser.add_argument("--lstm-recipe", choices=["adam", "shared"], default="shared",
+                    help="adam: Adam, constant LR, batch 16, scored on the log loss; shared: the Transformers' recipe and RMSE objective")
+parser.add_argument("--reuse-seed-models", action="store_true", help="Load the saved per-seed models instead of training them (rebuilds the seed ensemble)")
+args = parser.parse_args()
+NEED_PATCH = NEED_PATCH or args.need_patch
+TUNE_TRANSFORMER = TUNE_TRANSFORMER or args.tune_transformer
+TRAIN_LSTM = TRAIN_LSTM and not args.skip_lstm
+TRAIN_TRANSFORMER = not args.skip_transformer
+TRANSFORMER_NAME = "patch_transformer" if NEED_PATCH else "transformer"
+
+# Training protocol shared by every network (LSTM, Transformer, patched Transformer):
+# - same data as the Random Forest: epochs chosen on val, then refit on train + val;
+# - several seeds, averaged into one model (SeedEnsemble): the reported score does not depend on a lucky seed.
+# Optimiser recipe: each network keeps the one it was tuned with. Transformers: AdamW (weight decay tuned),
+# warmup + cosine schedule, gradient clipping, batch of 64. LSTM: Adam with a constant learning rate, batch of 16.
+SEEDS = [0, 1, 2]
 
 
 ############################### LOAD AND PROCESS THE DATA ###############################
@@ -99,144 +128,219 @@ rf_model = train_random_forest(
     recall=True # Force retraining since we changed the target to 6 horizons
 )
 
+target_stats = target_stats_from_scalers(scaler_seq, target_scaler_seq) # target scaler statistics (and inputs of the patched Transformer)
+to_raw = lambda a: np.expm1(target_scaler_seq.inverse_transform(a.reshape(-1, 1)).reshape(a.shape)) # scaled log space -> µg/m³
+
+
+def train_seed_ensemble(name: str, params: dict, build_fn, recipe: dict, device: str, figure_path: str = None):
+    """
+    Train one network per seed with the shared protocol, and average them into one model.
+
+    For each seed: train on train with early stopping on val (gives the number of epochs and the validation
+    RMSE), then refit a fresh model on train + val for that number of epochs. The refits are averaged (SeedEnsemble).
+    With --reuse-seed-models, the saved refits are loaded instead of trained.
+
+    Returns:
+        tuple[SeedEnsemble, list[dict]]: The averaged model, and one dict per seed (seed, val loss, val RMSE, epochs, model).
+    """
+    window = params["window_size"]
+    training_kwargs = dict(
+        n_epochs=40, # also the length of the lr schedule, identical in the val run and in the refit
+        lr=params["lr"],
+        patience=10,
+        device=device,
+        recall=False,
+        weight_decay=params.get("weight_decay", 0.0),
+        grad_clip=recipe["grad_clip"],
+        warmup_cosine=recipe["warmup_cosine"],
+    )
+    make_loader = lambda X, y, shuffle: DataLoader(AirQualityLSTMDataset(X=X, y=y, input_window=window, horizon=HORIZON), batch_size=recipe["batch_size"], shuffle=shuffle)
+    train_loader, val_loader = make_loader(X_train_seq, y_train_seq, True), make_loader(X_val_seq, y_val_seq, False)
+    # Train and val are consecutive in time, so the concatenation is one continuous series (as for the Random Forest)
+    train_val_loader = make_loader(np.concatenate([X_train_seq, X_val_seq], axis=0), np.concatenate([y_train_seq, y_val_seq], axis=0), True)
+
+    previous_seeds = {}
+    if args.reuse_seed_models and os.path.exists(f"results/{name}_seeds.json"):
+        with open(f"results/{name}_seeds.json", "r") as f:
+            previous_seeds = {run["seed"]: run for run in json.load(f)["runs"]}
+
+    seed_runs = []
+    for seed in SEEDS:
+        if args.reuse_seed_models:
+            # The saved per-seed models are the refits on train + val: load them, keep the validation scores of their run
+            model = build_fn(params)
+            model.load_state_dict(torch.load(f"results/models/{name}_seed{seed}.pth", map_location="cpu", weights_only=True))
+            prev = previous_seeds.get(seed, {})
+            seed_runs.append({"seed": seed, "best_val_loss": prev.get("val_loss"), "val_RMSE": prev.get("val_RMSE"), "epochs": prev.get("epochs"), "model": model})
+            continue
+        # 1. Train on train, early stopping on val: gives the number of epochs
+        torch.manual_seed(seed)
+        model = build_fn(params)
+        history = train_transformer(
+            model=model,
+            train_loader=train_loader,
+            val_loader=val_loader,
+            model_path=f"results/models/{name}_seed{seed}.pth",
+            figure_path=figure_path if seed == SEEDS[0] else None,
+            **training_kwargs
+        )
+        model.eval()
+        with torch.no_grad():
+            val_pred = np.concatenate([model(x.to(device)).cpu().numpy() for x, _ in val_loader])
+            val_true = np.concatenate([y.numpy() for _, y in val_loader])
+        val_rmse = float(np.sqrt(mean_squared_error(to_raw(val_true), to_raw(val_pred)))) # µg/m³, before the refit
+        # 2. Refit a fresh model on train + val for that number of epochs
+        torch.manual_seed(seed)
+        model = build_fn(params)
+        train_transformer(
+            model=model,
+            train_loader=train_val_loader,
+            val_loader=None,
+            model_path=f"results/models/{name}_seed{seed}.pth",
+            figure_path=None,
+            fixed_epochs=history["best_epoch"],
+            **training_kwargs
+        )
+        seed_runs.append({"seed": seed, "best_val_loss": min(history["val_loss"]), "val_RMSE": val_rmse, "epochs": history["best_epoch"], "model": model})
+
+    # Average the seeds into one model: no seed is picked, so the score is not a lucky (or unlucky) draw
+    ensemble = SeedEnsemble([run["model"] for run in seed_runs])
+    torch.save(ensemble.state_dict(), f"results/models/{name}_best.pth")
+    print(f"{name}: seed ensemble of {len(seed_runs)} models (seeds {SEEDS})")
+    return ensemble, seed_runs
+
+
+def rescore_saved_trials(name: str, top_k: int, build_fn, recipe: dict, device: str, max_window: int) -> dict:
+    """
+    Re-score the top_k saved Optuna trials of a network over SEEDS (validation only) and save the winner's parameters.
+    """
+    with open(f"results/{name}_optuna_trials.json", "r") as f:
+        optuna_trials = json.load(f)
+    best_params, scores = rescore_candidates(
+        candidates=optuna_trials,
+        X_train=X_train_seq,
+        y_train=y_train_seq,
+        X_val=X_val_seq,
+        y_val=y_val_seq,
+        n_features=X_train_seq.shape[1],
+        horizon=HORIZON,
+        seeds=SEEDS,
+        top_k=top_k,
+        device=device,
+        target_stats=target_stats,
+        recipe=recipe,
+        build_fn=build_fn,
+        max_window=max_window,
+    )
+    with open(f"results/{name}_best_params.json", "w") as f:
+        json.dump(best_params, f, indent=4)
+    with open(f"results/{name}_rescore.json", "w") as f:
+        json.dump(scores, f, indent=2)
+    return best_params
+
+
 ## LSTM model
-if TUNE_LSTM:
-    best_lstm_params = tune_lstm(
-        X_train=X_train_seq,
-        y_train=y_train_seq,
-        X_val=X_val_seq,
-        y_val=y_val_seq,
-        n_features=X_train_seq.shape[1],
-        horizon=HORIZON,
-        n_trials=40
-    )
-    with open("results/lstm_best_params.json", "w") as f:
-        json.dump(best_lstm_params, f, indent=4)
-    lstm_model = LSTMForecaster(
-        n_features=X_train_seq.shape[1],
-        hidden_size=best_lstm_params["hidden_size"],
-        num_layers=best_lstm_params["num_layers"],
-        horizon=HORIZON,
-        dropout=best_lstm_params["dropout"],
-    )
-    lstm_window_size = best_lstm_params.get("window_size", 48)
-    training_data_lstm = AirQualityLSTMDataset(X=X_train_seq, y=y_train_seq, input_window=lstm_window_size, horizon=HORIZON)
-    val_data_lstm = AirQualityLSTMDataset(X=X_val_seq, y=y_val_seq, input_window=lstm_window_size, horizon=HORIZON)
-    training_loader_lstm = DataLoader(dataset=training_data_lstm, batch_size=16, shuffle=True)
-    val_loader_lstm = DataLoader(dataset=val_data_lstm, batch_size=16, shuffle=False)
-
-    history = train_lstm(
-        model=lstm_model,
-        train_loader=training_loader_lstm,
-        val_loader=val_loader_lstm,
-        n_epochs=100,
-        lr=best_lstm_params["lr"],
-        patience=10,
-        recall=False
-    )
-else:
-    try:
-        with open("results/lstm_best_params.json", "r") as f:
-            best_lstm_params = json.load(f)
-            print("Loaded Optuna best parameters for LSTM")
-    except FileNotFoundError:
-        print("No Optuna parameters found, using default LSTM architecture")
-        best_lstm_params = {"hidden_size": 128, "num_layers": 2, "dropout": 0.4, "lr": 1e-4, "window_size": 48}
-        
-    lstm_model = LSTMForecaster(
-        n_features=X_train_seq.shape[1],
-        hidden_size=best_lstm_params["hidden_size"],
-        num_layers=best_lstm_params["num_layers"],
-        horizon=HORIZON,
-        dropout=best_lstm_params["dropout"],
-    )
-    
-    lstm_window_size = best_lstm_params.get("window_size", 48)
-    training_data_lstm = AirQualityLSTMDataset(X=X_train_seq, y=y_train_seq, input_window=lstm_window_size, horizon=HORIZON)
-    val_data_lstm = AirQualityLSTMDataset(X=X_val_seq, y=y_val_seq, input_window=lstm_window_size, horizon=HORIZON)
-    training_loader_lstm = DataLoader(dataset=training_data_lstm, batch_size=16, shuffle=True)
-    val_loader_lstm = DataLoader(dataset=val_data_lstm, batch_size=16, shuffle=False)
-
-    history = train_lstm(
-        model=lstm_model,
-        train_loader=training_loader_lstm,
-        val_loader=val_loader_lstm,
-        n_epochs=100,
-        lr=best_lstm_params["lr"],
-        patience=10,
-        recall=False # Force retraining for log transformation 
-    )
+# Default: the Transformers' recipe ("shared"), which beat the original Adam recipe on validation
+# (mean RMSE over 3 seeds: 58.36 vs 58.88). Same protocol too: refit on train + val, average of SEEDS.
+LSTM_RECIPES = {
+    "adam": {"batch_size": 16, "grad_clip": None, "warmup_cosine": False},
+    "shared": {"batch_size": 64, "grad_clip": 1.0, "warmup_cosine": True, "tune_weight_decay": True}, # = TRANSFORMER_RECIPE
+}
+LSTM_RECIPE = LSTM_RECIPES[args.lstm_recipe]
+lstm_space = lambda trial: { # same search space as tune_lstm
+    "lr": trial.suggest_float("lr", 1e-6, 1e-2, log=True),
+    "hidden_size": trial.suggest_categorical("hidden_size", [16, 32, 64, 128]),
+    "num_layers": trial.suggest_int("num_layers", 1, 4),
+    "dropout": trial.suggest_float("dropout", 0.3, 0.5),
+    "window_size": trial.suggest_categorical("window_size", [6, 12, 18, 24]),
+}
+LSTM_DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+build_lstm = lambda params: LSTMForecaster(
+    n_features=X_train_seq.shape[1],
+    hidden_size=params["hidden_size"],
+    num_layers=params["num_layers"],
+    horizon=HORIZON,
+    dropout=params["dropout"],
+)
+if TRAIN_LSTM:
+    if args.lstm_recipe == "shared" and (args.tune_lstm or (TUNE_LSTM and not args.rescore_lstm_top_k)):
+        # Same recipe and objective (validation RMSE in µg/m³) as the Transformers
+        best_lstm_params = tune_transformer(
+            X_train=X_train_seq, y_train=y_train_seq, X_val=X_val_seq, y_val=y_val_seq,
+            n_features=X_train_seq.shape[1], horizon=HORIZON, n_trials=40, device=LSTM_DEVICE,
+            target_stats=target_stats, recipe=LSTM_RECIPE, name="lstm", space_fn=lstm_space, build_fn=build_lstm, max_window=24,
+        )
+        with open("results/lstm_best_params.json", "w") as f:
+            json.dump(best_lstm_params, f, indent=4)
+    if args.rescore_lstm_top_k > 0:
+        # Optuna scores each LSTM trial with one seed: re-score the best ones over SEEDS
+        best_lstm_params = rescore_saved_trials("lstm", args.rescore_lstm_top_k, build_lstm, LSTM_RECIPE, LSTM_DEVICE, max_window=24)
+    elif args.lstm_recipe == "shared" and (args.tune_lstm or TUNE_LSTM):
+        pass # tuned above
+    elif args.tune_lstm or TUNE_LSTM:
+        best_lstm_params = tune_lstm(
+            X_train=X_train_seq,
+            y_train=y_train_seq,
+            X_val=X_val_seq,
+            y_val=y_val_seq,
+            n_features=X_train_seq.shape[1],
+            horizon=HORIZON,
+            n_trials=40
+        )
+        with open("results/lstm_best_params.json", "w") as f:
+            json.dump(best_lstm_params, f, indent=4)
+    else:
+        try:
+            with open("results/lstm_best_params.json", "r") as f:
+                best_lstm_params = json.load(f)
+                print("Loaded Optuna best parameters for LSTM")
+        except FileNotFoundError:
+            print("No Optuna parameters found, using default LSTM architecture")
+            best_lstm_params = {"hidden_size": 128, "num_layers": 2, "dropout": 0.4, "lr": 1e-4, "window_size": 48}
+    best_lstm_params.setdefault("window_size", 48)
+    lstm_model, lstm_seed_runs = train_seed_ensemble("lstm", best_lstm_params, build_lstm, LSTM_RECIPE, LSTM_DEVICE, figure_path="results/figures/lstm_loss_curve.png")
 
 
-## Transformer model
-if TUNE_TRANSFORMER:
-    best_trans_params = tune_transformer(
-        X_train=X_train_seq,
-        y_train=y_train_seq,
-        X_val=X_val_seq,
-        y_val=y_val_seq,
-        n_features=X_train_seq.shape[1],
-        horizon=HORIZON,
-        n_trials=40
-    )
-    with open("results/transformer_best_params.json", "w") as f:
-        json.dump(best_trans_params, f, indent=4)
-    transformer_model = TransformerForecaster(
-        n_features=X_train_seq.shape[1],
-        d_model=best_trans_params["d_model"],
-        nhead=best_trans_params["nhead"],
-        num_layers=best_trans_params["num_layers"],
-        dropout=best_trans_params["dropout"],
-        horizon=HORIZON
-    )
-    trans_window_size = best_trans_params.get("window_size", 48)
-    training_data_trans = AirQualityLSTMDataset(X=X_train_seq, y=y_train_seq, input_window=trans_window_size, horizon=HORIZON)
-    val_data_trans = AirQualityLSTMDataset(X=X_val_seq, y=y_val_seq, input_window=trans_window_size, horizon=HORIZON)
-    training_loader_trans = DataLoader(dataset=training_data_trans, batch_size=16, shuffle=True)
-    val_loader_trans = DataLoader(dataset=val_data_trans, batch_size=16, shuffle=False)
-
-    history = train_transformer(
-        model=transformer_model,
-        train_loader=training_loader_trans,
-        val_loader=val_loader_trans,
-        n_epochs=100,
-        lr=best_trans_params["lr"],
-        patience=10,
-        recall=False
-    )
-else:
-    try:
-        with open("results/transformer_best_params.json", "r") as f:
-            best_trans_params = json.load(f)
-            print("Loaded Optuna best parameters for Transformer")
-    except FileNotFoundError:
-        print("No Optuna parameters found, using default Transformer architecture")
-        best_trans_params = {"d_model": 128, "nhead": 8, "num_layers": 2, "dropout": 0.3, "lr": 1e-5, "window_size": 48}
-        
-    transformer_model = TransformerForecaster(
-        n_features=X_train_seq.shape[1],
-        d_model=best_trans_params["d_model"],
-        nhead=best_trans_params["nhead"],
-        num_layers=best_trans_params["num_layers"],
-        dropout=best_trans_params["dropout"],
-        horizon=HORIZON
-    )
-    
-    trans_window_size = best_trans_params.get("window_size", 48)
-    training_data_trans = AirQualityLSTMDataset(X=X_train_seq, y=y_train_seq, input_window=trans_window_size, horizon=HORIZON)
-    val_data_trans = AirQualityLSTMDataset(X=X_val_seq, y=y_val_seq, input_window=trans_window_size, horizon=HORIZON)
-    training_loader_trans = DataLoader(dataset=training_data_trans, batch_size=16, shuffle=True)
-    val_loader_trans = DataLoader(dataset=val_data_trans, batch_size=16, shuffle=False)
-
-    history = train_transformer(
-        model=transformer_model,
-        train_loader=training_loader_trans,
-        val_loader=val_loader_trans,
-        n_epochs=100,
-        lr=best_trans_params["lr"],
-        patience=10,
-        recall=False # Force retraining for log transformation 
-    )
+## Transformer model (point-wise or patched, see NEED_PATCH)
+params_path = f"results/{TRANSFORMER_NAME}_best_params.json"
+TRANSFORMER_RECIPE = {"batch_size": 64, "grad_clip": 1.0, "warmup_cosine": True, "tune_weight_decay": True} # same recipe for both Transformers
+# The patched Transformer encodes every channel separately: about 3x faster on Apple GPU (MPS) than on CPU
+trans_device = "cuda" if torch.cuda.is_available() else "cpu"
+if NEED_PATCH and torch.backends.mps.is_available():
+    trans_device = "mps"
+build_trans = lambda params: build_transformer(params, n_features=X_train_seq.shape[1], horizon=HORIZON, need_patch=NEED_PATCH, target_stats=target_stats)
+if TRAIN_TRANSFORMER:
+    if TUNE_TRANSFORMER:
+        best_trans_params = tune_transformer(
+            X_train=X_train_seq,
+            y_train=y_train_seq,
+            X_val=X_val_seq,
+            y_val=y_val_seq,
+            n_features=X_train_seq.shape[1],
+            horizon=HORIZON,
+            n_trials=40, # same budget for both Transformers
+            need_patch=NEED_PATCH,
+            target_stats=target_stats,
+            recipe=TRANSFORMER_RECIPE,
+            device=trans_device
+        )
+        with open(params_path, "w") as f:
+            json.dump(best_trans_params, f, indent=4)
+    if args.rescore_top_k > 0:
+        # A single-seed Optuna score is mostly noise: re-score the best trials over SEEDS
+        best_trans_params = rescore_saved_trials(TRANSFORMER_NAME, args.rescore_top_k, build_trans, TRANSFORMER_RECIPE, trans_device, max_window=168 if NEED_PATCH else 30)
+    elif not TUNE_TRANSFORMER:
+        try:
+            with open(params_path, "r") as f:
+                best_trans_params = json.load(f)
+                print(f"Loaded Optuna best parameters for {TRANSFORMER_NAME}")
+        except FileNotFoundError:
+            print(f"No Optuna parameters found, using default {TRANSFORMER_NAME} architecture")
+            best_trans_params = {"d_model": 128, "nhead": 8, "num_layers": 2, "dropout": 0.3, "lr": 1e-5, "window_size": 48}
+            if NEED_PATCH:
+                best_trans_params = {"d_model": 64, "nhead": 4, "num_layers": 2, "dropout": 0.2, "lr": 1e-3, "window_size": 96, "patch_len": 16, "use_covariates": True}
+    best_trans_params.setdefault("window_size", 48)
+    transformer_model, seed_runs = train_seed_ensemble(TRANSFORMER_NAME, best_trans_params, build_trans, TRANSFORMER_RECIPE, trans_device, figure_path=f"results/figures/{TRANSFORMER_NAME}_loss_curve.png")
 
 
 ############################### QUICK MODEL EVALUATION ###############################
@@ -246,7 +350,11 @@ print("Starting model evaluation...")
 print("=========================================")
 
 
+# Update the saved metrics rather than overwrite them: models that were not retrained keep their results
 metrics = {}
+if os.path.exists("results/metrics.json"):
+    with open("results/metrics.json", "r") as f:
+        metrics = json.load(f)
 
 def compute_and_save(y_true, y_pred, model_name: str, scaler=None, is_log_target=False) -> dict:
     '''
@@ -322,44 +430,46 @@ y_pred_naive = np.tile(test_df[["PM2.5"]].values, (1, HORIZON))
 metrics["naive"] = compute_and_save(y_true_naive, y_pred_naive, "naive", scaler=None)
 
 
+def evaluate_seed_ensemble(name: str, model, seed_runs: list[dict], window: int, device: str) -> None:
+    """
+    Test metrics of the averaged model (saved as the model's predictions) and of every seed, to show the seed spread.
+    """
+    test_loader = DataLoader(AirQualityLSTMDataset(X=X_test_seq, y=y_test_seq, input_window=window, horizon=HORIZON), batch_size=64, shuffle=False)
+    predict = lambda m: np.concatenate([m.to(device).eval()(x.to(device)).detach().cpu().numpy() for x, _ in test_loader])
+    with torch.no_grad():
+        y_true = np.concatenate([y.numpy() for _, y in test_loader])
+        metrics[name] = compute_and_save(y_true, predict(model), name, target_scaler_seq, is_log_target=True)
+        y_true_raw = to_raw(y_true)
+        seed_metrics = []
+        for run in seed_runs:
+            y_pred_seed = to_raw(predict(run["model"]))
+            seed_metrics.append({
+                "seed": run["seed"],
+                "val_loss": run["best_val_loss"],
+                "val_RMSE": run["val_RMSE"],
+                "epochs": run["epochs"],
+                "RMSE": float(np.sqrt(mean_squared_error(y_true_raw, y_pred_seed))),
+                "MAE": float(mean_absolute_error(y_true_raw, y_pred_seed)),
+            })
+    with open(f"results/{name}_seeds.json", "w") as f:
+        json.dump({
+            "ensemble": dict(metrics[name], seeds=SEEDS), # the reported model: average of the seeds
+            "runs": seed_metrics,
+            "RMSE_mean": float(np.mean([m["RMSE"] for m in seed_metrics])),
+            "RMSE_std": float(np.std([m["RMSE"] for m in seed_metrics])),
+            "MAE_mean": float(np.mean([m["MAE"] for m in seed_metrics])),
+            "MAE_std": float(np.std([m["MAE"] for m in seed_metrics])),
+        }, f, indent=2)
+
+
 ### LSTM evaluation
-lstm_window_size = best_lstm_params.get("window_size", 48)
-test_data_lstm = AirQualityLSTMDataset(X=X_test_seq, y=y_test_seq, input_window=lstm_window_size, horizon=HORIZON)
-test_loader_lstm = DataLoader(dataset=test_data_lstm, batch_size=16, shuffle=False)
-
-device = "cuda" if torch.cuda.is_available() else "cpu"
-lstm_model.eval()
-preds, trues = [], []
-
-with torch.no_grad():
-    for x_batch, y_batch in test_loader_lstm:
-        preds.append(lstm_model(x_batch).numpy())
-        trues.append(y_batch.numpy())
-
-y_pred_lstm = np.concatenate(preds)
-y_true_lstm = np.concatenate(trues)
-metrics["lstm"] = compute_and_save(y_true_lstm, y_pred_lstm, "lstm", target_scaler_seq, is_log_target=True)
-    
+if TRAIN_LSTM:
+    evaluate_seed_ensemble("lstm", lstm_model, lstm_seed_runs, best_lstm_params["window_size"], LSTM_DEVICE)
 
 ### Transformer evaluation
-trans_window_size = best_trans_params.get("window_size", 48)
-test_data_trans = AirQualityLSTMDataset(X=X_test_seq, y=y_test_seq, input_window=trans_window_size, horizon=HORIZON)
-test_loader_trans = DataLoader(dataset=test_data_trans, batch_size=16, shuffle=False)
+if TRAIN_TRANSFORMER:
+    evaluate_seed_ensemble(TRANSFORMER_NAME, transformer_model, seed_runs, best_trans_params["window_size"], "cuda" if torch.cuda.is_available() else "cpu")
 
-device = "cuda" if torch.cuda.is_available() else "cpu"
-transformer_model.eval()
-preds, trues = [], []
-
-with torch.no_grad():
-    for x_batch, y_batch in test_loader_trans:
-        x_batch = x_batch.to(device)
-        preds.append(transformer_model(x_batch).cpu().numpy())
-        trues.append(y_batch.numpy())
-
-y_pred_transformer = np.concatenate(preds)
-y_true_transformer = np.concatenate(trues)
-metrics["transformer"] = compute_and_save(y_true_transformer, y_pred_transformer, "transformer", target_scaler_seq, is_log_target=True)
-    
 
 ### Save 
 with open("results/metrics.json", "w") as f:

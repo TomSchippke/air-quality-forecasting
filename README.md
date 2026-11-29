@@ -53,7 +53,7 @@ This project uses the [Beijing Multi-Site Air Quality dataset](https://archive.i
 Strict protocols are followed to prevent data leakage and respect the temporal nature of the data:
 
 1. **Forward-fill** missing values (`ffill`) applied *before* splitting - avoids look-ahead leakage from interpolation methods that use future values.
-2. **Temporal split** (70/15/15) - training, validation, and test sets are sliced chronologically. No shuffling, which would break temporal causality.
+2. **Temporal split by date** - train: March 2013 → August 2015 (2.5 years); validation: September 2015 → February 2016 (6 months, including the 2015-16 heating season); test: March 2016 → February 2017, **one full year** so that every season is evaluated. No shuffling, which would break temporal causality.
 3. **StandardScaler** fit exclusively on the training set - validation and test sets are transformed using training statistics only.
 4. **Cyclical encoding** for hour and month - `sin/cos` transforms so the model understands that hour 23 wraps to hour 0, and December wraps to January.
 5. **One-hot encoding** for wind direction - a categorical variable with no ordinal relationship.
@@ -68,7 +68,7 @@ Different model architectures require different input representations:
 | **Lag features** | `PM2.5_lag_{1,2,3,6,12,24}` | Not needed - the model learns temporal dependencies directly from the sequence |
 | **Target** | `PM2.5_t+1` through `PM2.5_t+6` (multi-output) | 6-step horizon vector |
 | **Target transform** | StandardScaler | `log1p` -> StandardScaler |
-| **Window size** | N/A | Tuned via Optuna (LSTM: 6h, Transformer: 12h) |
+| **Window size** | N/A | Tuned via Optuna (LSTM: 12h, Transformer: 12h) |
 
 PM2.5 has a heavy-tailed distribution with occasional extreme spikes. Training on raw values causes the loss to be dominated by high-concentration events, while the model underperforms on typical values. Applying `log1p` compresses the scale asymmetrically, forcing the model to allocate representational capacity more evenly across the concentration range, improving RMSE on both normal and extreme episodes.
 
@@ -82,6 +82,8 @@ Four models are benchmarked, chosen to span the complexity spectrum:
 | **Random Forest** | Classical ML | Handles non-linear relationships without explicit temporal modeling. |
 | **LSTM** | Sequential deep learning | Learns temporal dependencies through gated memory cells. |
 | **Transformer** | Attention-based deep learning | Self-attention mechanism that can model long-range dependencies. |
+| **Patch Transformer** | PatchTST-style deep learning | Patches of 24 h as tokens, RevIN normalization per window, channel independence, predicts the change from the last observed value. |
+| **Toto** (Datadog) | Zero-shot foundation model | Pretrained time-series model, used univariate and zero-shot, as a second foundation-model reference. |
 | **Timestral** (Mistral AI) | Zero-shot foundation model | Pretrained time-series model, used as-is: no training, fine-tuning or tuning on this dataset. See [dedicated section](#zero-shot-foundation-model-timestral). |
 
 ### Hyperparameter Optimization
@@ -92,17 +94,19 @@ Deep learning models are tuned using **Optuna** with Bayesian optimization:
 - **Pruning**: `MedianPruner` (7 startup trials, 10 warmup steps)
 - **Early stopping**: patience of 10 epochs during training within each trial
 - **Hyperparameters space**: chosen after iterations to focus search on promising regions
+- **Seed robustness** (all three networks): Optuna scores each trial with a single seed, and the validation RMSE of one configuration moves by several µg/m³ from seed to seed. The 8 best trials are therefore re-trained with 3 seeds and the best **mean** validation RMSE wins (`--rescore-top-k 8` for the Transformers, `--rescore-lstm-top-k 8` for the LSTM). Each network is then refit on train + validation with 3 seeds and reported as the average of the 3 (`SeedEnsemble`), never as a hand-picked seed. All three networks share one training recipe: AdamW with tuned weight decay, linear warmup + cosine schedule, gradient clipping, batch 64, and Optuna scores every trial on the validation RMSE in µg/m³. The LSTM was first tuned with Adam at a constant learning rate (batch 16, scored on the log loss); retuned under the shared recipe (`--lstm-recipe shared --tune-lstm`), it is better on validation (58.36 vs 58.88 mean RMSE over 3 seeds), so the shared recipe was kept.
   
 **Tuned hyperparameters:**
 
 | Hyperparameter | LSTM Search Space | Best | Transformer Search Space | Best |
 |---|---|---|---|---|
-| Learning rate | `[1e-6, 1e-2]` (log) | 1.19e-4 | `[1e-6, 1e-2]` (log) | 1.15e-4 |
-| Hidden / d_model | `{16, 32, 64, 128}` | 64 | `{32, 64, 128}` | 32 |
-| Num layers | `[1, 4]` | 1 | `[1, 3]` | 1 |
-| Dropout | `[0.3, 0.5]` | 0.46 | `[0.3, 0.6]` | 0.30 |
-| Window size | `{6, 12, 18, 24}` | 6 | `{12, 18, 24, 30}` | 12 |
-| Attention heads | - | - | `{1, 2, 4, 8}` | 8 |
+| Learning rate | `[1e-6, 1e-2]` (log) | 4.03e-3 | `[1e-6, 1e-2]` (log) | 1.08e-3 |
+| Hidden / d_model | `{16, 32, 64, 128}` | 128 | `{32, 64, 128}` | 64 |
+| Num layers | `[1, 4]` | 3 | `[1, 3]` | 2 |
+| Dropout | `[0.3, 0.5]` | 0.37 | `[0.3, 0.6]` | 0.48 |
+| Window size | `{6, 12, 18, 24}` | 12 | `{12, 18, 24, 30}` | 12 |
+| Attention heads | - | - | `{1, 2, 4, 8}` | 2 |
+| Weight decay (AdamW) | `[1e-5, 1e-2]` (log) | 3.13e-3 | `[1e-5, 1e-2]` (log) | 4.22e-5 |
 
 **Random Forest** uses `GridSearchCV` with a 5-split `TimeSeriesSplit` (expanding window, with a 6-hour gap between train and validation folds to avoid target overlap) over `n_estimators`, `max_depth`, `min_samples_split`, `min_samples_leaf`, and `max_features`. Unlike the deep learning models, the RF search space is small and fully discrete (108 combinations), making exhaustive grid search practical — every configuration is evaluated, guaranteeing the optimum is found without relying on sampling heuristics.
 
@@ -122,17 +126,19 @@ Deep learning models are tuned using **Optuna** with Bayesian optimization:
 
 ## Key Results
 
-All models are evaluated on the Aotizhongxin test set (last 15% of the time series). Metrics are averaged across the 6 prediction horizons (t+1 through t+6).
+All models are evaluated on the Aotizhongxin test year (March 2016 – February 2017, 8,754 forecast origins). Metrics are averaged across the 6 prediction horizons (t+1 through t+6).
 
 | Rank | Model | RMSE (µg/m³) | MAE (µg/m³) |
 |:---:|---|:---:|:---:|
-| 1 | **Timestral-209M** (zero-shot, with covariates) | **41.27** | **21.93** |
-| 2 | Random Forest | 41.70 | 22.93 |
-| 3 | Transformer | 43.38 | 23.59 |
-| 4 | LSTM | 45.22 | 25.51 |
-| 5 | Naive (Persistence) | 46.27 | 24.77 |
+| 1 | **Timestral-209M** (zero-shot, with covariates) | **38.03** | **20.50** |
+| 2 | Random Forest | 38.51 | 21.82 |
+| 3 | Transformer (average of 3 seeds) | 39.30 | 22.09 |
+| 4 | Patch Transformer (average of 3 seeds) | 40.60 | 22.52 |
+| 5 | LSTM (average of 3 seeds) | 41.01 | 23.41 |
+| 6 | Toto (zero-shot, univariate) | 41.02 | 22.57 |
+| 7 | Naive (Persistence) | 42.14 | 22.95 |
 
-> Naive, Random Forest and Timestral are evaluated on the exact same 5,255 forecast origins. The LSTM and Transformer skip their first `window_size - 1` origins (5,244 and 5,238 origins); recomputing every model on the 5,238 common origins changes all metrics by less than 0.1 µg/m³ and leaves the ranking unchanged.
+> Naive, Random Forest, Timestral and Toto are evaluated on the exact same 8,754 forecast origins. The sequence models skip their first `window_size - 1` origins (LSTM and Transformer 8,737, Patch Transformer 8,653). Recomputed on the 8,653 common origins, every RMSE moves by at most 0.56 µg/m³; the top three keep their order, while the LSTM, the Patch Transformer and Toto fall within 0.25 µg/m³ of each other (40.45, 40.60, 40.68), so their order is not meaningful.
 
 <p align="center">
   <img src="results/figures/metrics/metrics_comparison.png" width="70%" alt="RMSE and MAE comparison across models"/>
@@ -145,20 +151,22 @@ Breaking down performance by individual prediction horizon (t+1 through t+6) rev
 </p>
 
 <p align="center"><em>Per-horizon RMSE (left) and MAE (right) - all models degrade with horizon, but at different rates</em></p>
- Timestral has the lowest MAE at every horizon. Its RMSE is clearly lower at t+1 (18.8 vs 20.4 for the Random Forest), then stays within 1 µg/m³ of the Random Forest's from t+2 to t+6. Among trained models, Random Forest maintains its lead across all 6 horizons. The LSTM starts with the worst t+1 error (~25 µg/m³ vs ~20 for RF) but start beating the naive baseline at t+4 for MAE and t+3 for RMSE.
+ Timestral has the lowest MAE at every horizon. Its RMSE is clearly lower at t+1 (17.6 vs 19.0 for the Random Forest), then stays within 1 µg/m³ of the Random Forest's from t+2 to t+6. Among trained models, Random Forest maintains its lead across all 6 horizons. At t+1 the LSTM and the Transformer are worse than the naive baseline (24.1 and 22.2 vs 19.3 µg/m³); the LSTM starts beating it at t+3 for RMSE and t+4 for MAE, the Transformer at t+3, and at t+6 the Transformer almost matches the Random Forest (50.2 vs 50.0).
 
 
 **Main observations:**
 
 - **Timestral, used zero-shot, edges out every trained model.** Its MAE gain over the Random Forest is statistically significant, but its RMSE gain is not (see [dedicated section](#zero-shot-foundation-model-timestral)).
-- **Among trained models, Random Forest dominates**, beating all deep learning models. Tree-based models with well-engineered lag features can outperform deep learning architectures on time-series forecasting tasks, especially on moderate-sized datasets. Source: https://arxiv.org/abs/2207.08815
-- **Transformer outperforms LSTM**.
-- **LSTM barely beats the naive baseline** on RMSE (45.22 vs 46.27) while performing worse 
+- **Among trained models, Random Forest leads**, ahead of all deep learning models, though the Transformer is within statistical noise. Tree-based models with well-engineered lag features can outperform deep learning architectures on time-series forecasting tasks, especially on moderate-sized datasets. Source: https://arxiv.org/abs/2207.08815
+- **The point-wise Transformer comes within noise of the Random Forest** (39.30 vs 38.51; paired moving-block bootstrap on RMSE: +0.8 µg/m³, 95% CI [−0.5, +2.0]). Model selection mattered as much as the architecture: Optuna's single-seed winner (validation RMSE 51.5) averaged 54.3 over 3 seeds, the level of the Naive baseline, and only tied it on test (42.18 vs 42.14). Re-scoring the 8 best trials over 3 seeds picked a stable configuration (52.6 ± 0.3 on validation), and averaging its 3 seeds gives 39.30 (one seed alone: 40.25 ± 0.77). The test set played no part in this choice. It is still 15% worse than persistence at t+1, but matches the Random Forest at t+6.
+- **The Patch Transformer fixes the t+1 weakness but gains less overall** (40.60; one seed: 40.82 ± 0.04): predicting the change from the last observed value makes persistence its starting point (−2.4% at t+1, against −15% for the Transformer), but its gain at longer horizons is smaller (+4.5% at t+6, against +10.3%). The same multi-seed selection barely changed it (40.55 before): unlike the point-wise Transformer, it hardly depends on the seed.
+- **LSTM barely beats the naive baseline** on RMSE (41.01 vs 42.14) while performing worse 
   on MAE. Combined with the residual analysis below (systematic underprediction of spikes, 
   shifted prediction curve on non-peak pollution hours), this points to a "delayed follower" 
   behavior: rather than actively forecasting changes, the model appears to lag behind 
   the true signal by a few hours.
-- The LSTM's Optuna-selected window size of only 6 hours (vs 12 for the Transformer) suggests it struggles to leverage longer context.
+- The LSTM's Optuna-selected window is short (12 hours, like the Transformer; 6 hours under its original recipe), so it never sees the previous day.
+- **Neither the recipe nor the selection rescued the LSTM**: retuned under the Transformers' recipe, with the multi-seed selection, the refit on train + validation and 3 averaged seeds, it moves from 41.43 to 41.01 only. Its early stopping still fires after 2 or 3 epochs, its seeds are the most dispersed (one seed: 42.53 ± 1.50), and it is 25% worse than persistence at t+1: it overfits almost immediately, which points at the architecture rather than the training setup.
 
 <p align="center">
   <img src="results/figures/predictions/rf_predictions.png" width="45%" alt="Random Forest predictions"/>
@@ -187,7 +195,7 @@ The question here: **can a generic pretrained model, never trained on this data,
 ### Protocol
 
 - **Zero-shot**: no training, fine-tuning or hyperparameter search. The model receives raw PM2.5 values (no scaling or `log1p`, since Timestral normalizes internally).
-- **Same test set as the other models**: for each of the 5,255 test origins *t*, the model receives the previous **512 hours** of PM2.5 (ending at *t* included; this context may reach back into the training period, which is past data) and forecasts t+1 to t+6. The point forecast is the **median**.
+- **Same test set as the other models**: for each of the 8,754 test origins *t*, the model receives the previous **512 hours** of PM2.5 (ending at *t* included; for the first test origins, this context reaches back into the validation period, which is past data, never into the training period) and forecasts t+1 to t+6. The point forecast is the **median**.
 - **Covariates** (optional) give it the same information as the other models:
   - *past covariates*, known up to *t* only: SO2, NO2, CO, O3, TEMP, PRES, DEWP, RAIN, WSPM. PM10 stays excluded, as for every other model;
   - *known future covariates*, given up to t+6: `hour_sin/cos`, `month_sin/cos`. The calendar is known in advance, so this is not leakage;
@@ -198,13 +206,13 @@ The question here: **can a generic pretrained model, never trained on this data,
 
 | Model | Covariates | RMSE (µg/m³) | MAE (µg/m³)
 |---|:---:|:---:|:---:|
-| Timestral-5M | no | 44.03 | 23.95 |
-| Timestral-209M | no | 43.37 | 23.35 |
-| Timestral-5M | yes | 41.84 | 22.66 |
-| **Timestral-209M** | yes | **41.27** | **21.93** |
+| Timestral-5M | no | 40.16 | 22.16 |
+| Timestral-209M | no | 39.72 | 21.72 |
+| Timestral-5M | yes | 38.45 | 21.13 |
+| **Timestral-209M** | yes | **38.03** | **20.50** |
 
-- **Covariates matter more than size**: they lower RMSE by ~2 µg/m³, against ~0.6 for going from 5M to 209M parameters. This partially answers the multivariate vs. autoregressive question: exogenous features carry real signal beyond PM2.5's own history.
-- **With PM2.5 history alone**, Timestral already beats the Naive baseline and the LSTM, and the 209M matches the trained Transformer (43.37 vs 43.38).
+- **Covariates matter more than size**: they lower RMSE by ~1.7 µg/m³, against ~0.4 for going from 5M to 209M parameters. This partially answers the multivariate vs. autoregressive question: exogenous features carry real signal beyond PM2.5's own history.
+- **With PM2.5 history alone**, Timestral is already on par with the best trained neural network: the univariate 209M (39.72) is close to the Transformer (39.30), behind the Random Forest (38.51).
 
 ### Is the gain over the Random Forest real?
 
@@ -212,8 +220,8 @@ The gap is small, so it is tested with a **paired moving-block bootstrap** (24-h
 
 | Metric | Timestral − RF | 95% confidence interval | Conclusion |
 |---|:---:|:---:|---|
-| MAE | −1.00 µg/m³ | [−1.76, −0.31] | Significantly better |
-| RMSE | −0.43 µg/m³ | [−2.21, +1.30] | **Not significant**: a tie with the Random Forest |
+| MAE | −1.32 µg/m³ | [−1.86, −0.76] | Significantly better |
+| RMSE | −0.48 µg/m³ | [−1.75, +0.76] | **Not significant**: a tie with the Random Forest |
 
 ### Uncertainty and errors
 
@@ -222,10 +230,10 @@ The gap is small, so it is tested with a **paired moving-block bootstrap** (24-h
 </p>
 <p align="center"><em>Timestral-209M median forecast and 10%-90% quantile band (t+1, first 200 hours of the test set)</em></p>
 
-- **Calibrated uncertainty**: the 10%-90% band contains the true value 82.3% of the time (nominal: 80%), between 80.8% at t+1 and 83.2% at t+4. None of the other models in this benchmark provides a prediction interval.
-- **Fewer missed spikes**: when true PM2.5 exceeds 250 µg/m³, the t+1 forecast underestimates by 6.1 µg/m³ on average, against 16.5 for the Random Forest (330 hours).
+- **Calibrated uncertainty**: the 10%-90% band contains the true value 82.5% of the time (nominal: 80%), between 81.1% at t+1 and 83.2% at t+4. Toto, the only other model with a prediction interval, under-covers (73.6%).
+- **Fewer missed spikes**: when true PM2.5 exceeds 250 µg/m³, the t+1 forecast underestimates by 6.1 µg/m³ on average, against 18.0 for the Random Forest (447 hours).
 - **Limits**:
-  - this is a single station and a single test period;
+  - this is a single station and a single test year;
   - inference with covariates is slow on CPU;
   - the weights' license is not a standard open-source license (it reportedly excludes companies above a revenue threshold), so check it before any commercial use.
 
@@ -240,8 +248,8 @@ The Random Forest provides a built-in ranking of the most predictive features. T
 </p>
 <p align="center"><em>Top 20 feature importances (MDI - Mean Decrease in Impurity)</em></p>
 
-- **Recent PM2.5 lags dominate** (`PM2.5_lag_1`, `PM2.5_lag_2`, `PM2.5`) - the strongest predictor of PM2.5 is its own recent past, which is not surprising for a highly autocorrelated process.
-- **CO is the top non-PM2.5 feature** - CO and PM2.5 share common combustion sources (vehicles, heating), making it a strong proxy.
+- **The current PM2.5 value dominates** (~83% of the total importance): the forest essentially learns a correction to persistence. The 12 h and 24 h lags are the next PM2.5 features.
+- **NO2 and wind speed are the top non-PM2.5 features** - NO2 shares combustion sources with PM2.5 (traffic, heating), and wind speed drives dispersion.
 - **Meteorological features** (dew point, temperature, pressure) carry meaningful signal, confirming that atmospheric conditions influence particulate dispersion.
 - **Cyclical time features** (`hour_sin`, `hour_cos`) appear in the top 20, validating the cyclical encoding strategy.
 
@@ -258,9 +266,9 @@ Residual analysis goes beyond aggregate metrics to diagnose *how* and *why* each
 </p>
 <p align="center"><em>Residuals (predicted − true) vs true PM2.5 value</em></p>
 
-- The **LSTM** shows a strong **negative bias at high concentrations** (residuals trending below zero for true values > 300 µg/m³). This means it systematically underpredicts pollution spikes. This could be a dangerous failure mode for a health-warning system.
+- The **LSTM** and even more the **Transformer** show a strong **negative bias at high concentrations** (residuals trending below zero for true values > 300 µg/m³). They systematically underpredict pollution spikes, which could be a dangerous failure mode for a health-warning system. Training on `log1p` contributes: back-transforming a log-space mean gives a geometric mean, below the arithmetic one (Jensen).
 - The **Random Forest** shows the tightest residual band, with relatively symmetric errors.
-- **Timestral** underpredicts the most extreme hours (> 500 µg/m³, 17 hours) by 31 µg/m³ on average, about as much as the Naive baseline (30) and far less than the Random Forest (87).
+- **Timestral** underpredicts the most extreme hours (> 500 µg/m³, 17 hours) by 31 µg/m³ on average, about as much as the Naive baseline (30) and far less than the Random Forest (85).
 
 ### Residual Distribution
 
@@ -288,10 +296,11 @@ Residual analysis goes beyond aggregate metrics to diagnose *how* and *why* each
 - **The LSTM shows strong, slowly-decaying autocorrelation**: a high correlation at lag 1 
   that only returns within the confidence band after several hours. The model's errors are correlated, meaning 
   the model has not fully captured all the temporal dependencies.
-- **Timestral's residuals are the closest to white noise**: its lag-1 autocorrelation is 0.04, against 0.27 for the Random Forest and 0.30 for the Naive baseline. Its errors carry almost no exploitable temporal structure.
-- **The Transformer sits between RF and LSTM**: its autocorrelation decays faster than 
-  the LSTM's but not as sharply as RF's, suggesting attention captures more of the 
-  short-term dynamics than the LSTM but not as well as the Random Forest.
+- **Timestral's residuals are the closest to white noise**: its lag-1 autocorrelation is 0.04 (Toto: 0.03), against 0.25 for the Random Forest and 0.27 for the Naive baseline. Its errors carry almost no exploitable temporal structure.
+- **The Transformer's residuals are also strongly autocorrelated** (0.51 at lag 1, against 0.62
+  for the LSTM): like the LSTM, it lags behind the signal.
+  The **Patch Transformer** (0.27) is at the level of the Naive baseline, consistent with its
+  persistence-anchored design.
 
 ---
 
@@ -299,7 +308,7 @@ Residual analysis goes beyond aggregate metrics to diagnose *how* and *why* each
 
 A key test of model robustness: models trained on **Aotizhongxin only** are evaluated on all 12 stations **without retraining**. Stations are grouped by typology (urban, suburban, rural).
 
-> Timestral is not included in this comparison yet: evaluating the 209M model with covariates takes about 2 hours per station on CPU.
+> Timestral is not included in this comparison yet: evaluating the 209M model with covariates takes about 2.5 hours per station on CPU.
 
 <p align="center">
   <img src="results/figures/metrics/cross_station_comparison.png" width="90%" alt="Cross-station RMSE comparison grouped by station typology"/>
@@ -308,11 +317,11 @@ A key test of model robustness: models trained on **Aotizhongxin only** are eval
 
 **Key findings:**
 
-- **The model ranking is stable across urban stations**: Random Forest consistently leads, followed by Transformer, then LSTM and Naive. This suggests the learned patterns generalize well within similar pollution regimes.
-- **In suburban stations (Wanliu, Shunyi), the performance gap widens**: the Random Forest's advantage increases on these more complex sites and the LSTM performance is degraded most significantly.
-- **In rural stations (Dingling, Huairou), the performance gap narrows considerably**: the Naive baseline nearly matches the Random Forest.
-- **The LSTM suffers the most from domain shift**: its RMSE degrades significantly on out-of-distribution stations. This aligns with its lower capacity and "follower" behavior.
-- The Transformer shows more **graceful degradation** across stations than the LSTM, suggesting its attention mechanism captures more generalizable patterns.
+- **On urban stations, the Random Forest and the Transformer lead**: each has the lowest RMSE on 3 of the 6, and the Transformer's average skill over the Naive baseline on the 5 other urban sites (+7.7%) is slightly above the forest's (+7.3%). The Patch Transformer follows; the LSTM stays around the Naive level. The learned patterns generalize well within similar pollution regimes.
+- **In suburban stations, the Random Forest keeps its advantage** (up to 10.3% RMSE skill over Naive on Shunyi), while the LSTM degrades most significantly (Changping: 44.6 vs 35.7 for Naive).
+- **In rural stations (Dingling, Huairou), the performance gap narrows considerably**: on Dingling the Naive baseline even beats the Random Forest (35.37 vs 35.81).
+- **The LSTM suffers the most from domain shift**: rural stations have about half the NO2 of Aotizhongxin for only ~18% less PM2.5, so its covariates "say" clean air and it underpredicts. Its mean error at t+1 goes from −3.8 µg/m³ on Aotizhongxin to about −9 on suburban and rural sites. This aligns with its short 12 h window and "follower" behavior.
+- **The Patch Transformer degrades the most gracefully among neural networks**: per-window normalization (RevIN) and the residual on the last value make it insensitive to a station's pollution level. It stays above the Naive baseline on average in every group and beats the Random Forest on Huairou (32.90 vs 33.28). The point-wise Transformer, which reads the pollution level from the covariates, degrades out of town (average skill +0.9% on suburban and −9.4% on rural sites).
 
 ---
 
@@ -320,7 +329,7 @@ A key test of model robustness: models trained on **Aotizhongxin only** are eval
 
 This project has several known limitations that present opportunities for future improvement:
 
-1. **Partial multivariate vs. autoregressive ablation**: the Timestral ablation shows that exogenous features (weather, pollutants) lower RMSE by about 2 µg/m³ for that model. The same ablation has not been run for the trained models.
+1. **Partial multivariate vs. autoregressive ablation**: the Timestral ablation shows that exogenous features (weather, pollutants) lower RMSE by about 1.7 µg/m³ for that model. The same ablation has not been run for the trained models.
 
 2. **Single-station training**: while the spatial generalization test is informative, a multi-station or station-aware training scheme could further improve performance.
 
@@ -330,7 +339,7 @@ This project has several known limitations that present opportunities for future
 
 5. **Timestral is evaluated zero-shot only**: fine-tuning it on Beijing data, or giving it wind direction as a categorical covariate, could improve it further. Its cross-station generalization has not been evaluated yet.
 
-6. **Single-seed training**: models are trained with a single random seed. While the overall ranking (RF > Transformer > LSTM ≈ Naive) shows large enough margins to be robust, multi-seed runs would strengthen these claims.
+6. **Seeds and validation**: every network is the average of 3 seeds, with hyperparameters chosen on the mean validation RMSE over 3 seeds among Optuna's 8 best trials. The Optuna trials themselves were scored with a single seed, so a configuration outside that top 8 could still be better on average. The 6-month validation period is a heating season, where every model gains much more over the Naive baseline than on the test year (Patch Transformer: about 12% vs 2.9% skill), so validation scores are a good selector but a poor estimate of test performance. Rolling-origin evaluation across seasons would make both more robust.
 
 ---
 
@@ -393,12 +402,16 @@ bash src/download_data.sh
 ```bash
 # Step 1: Train all models (RF + LSTM + Transformer) and compute metrics
 python -m src.train
+# Re-score Optuna's 8 best trials over 3 seeds (reads results/<model>_optuna_trials.json)
+python -m src.train --rescore-top-k 8 --skip-lstm                 # Transformer
+python -m src.train --need-patch --rescore-top-k 8 --skip-lstm    # Patch Transformer
+python -m src.train --lstm-recipe shared --tune-lstm --rescore-lstm-top-k 8 --skip-transformer   # LSTM (Optuna + re-scoring)
 
 # Step 2: Evaluate Timestral zero-shot (the weights are downloaded from Hugging Face on first run)
 python -m src.timestral_eval --model Timestral-5M
 python -m src.timestral_eval --model Timestral-209M
 python -m src.timestral_eval --model Timestral-5M --covariates
-python -m src.timestral_eval --model Timestral-209M --covariates   # ~2 h on CPU
+python -m src.timestral_eval --model Timestral-209M --covariates   # ~2.5 h on CPU
 
 # Step 3: Generate all evaluation figures (predictions, residuals, comparisons)
 python -m src.evaluate

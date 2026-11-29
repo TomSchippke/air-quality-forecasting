@@ -70,7 +70,7 @@ def main():
     if args.limit:
         origins, y_true = origins[:args.limit], y_true[:args.limit]
 
-    # The context may reach back into train/val: this is past data, so no leakage
+    # For the first origins the context reaches back into the validation period: past data, so no leakage
     assert origins.min() - args.context + 1 >= 0, "Context too long for the first test origin"
 
     target = df[TARGET].to_numpy(dtype=np.float32)

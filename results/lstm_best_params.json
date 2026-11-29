@@ -1,7 +1,12 @@
 {
-    "lr": 0.00011871557446105276,
-    "hidden_size": 64,
-    "num_layers": 1,
-    "dropout": 0.4559800136477275,
-    "window_size": 6
+    "lr": 0.004025507123116574,
+    "hidden_size": 128,
+    "num_layers": 3,
+    "dropout": 0.3709063346432286,
+    "window_size": 12,
+    "weight_decay": 0.0031338743679270756,
+    "val_RMSE": 58.35870234171549,
+    "val_RMSE_std": 1.5101832772001653,
+    "optuna_trial": 29,
+    "selection": "top 8 Optuna trials re-scored on the mean validation RMSE over seeds [0, 1, 2]"
 }

@@ -17,7 +17,7 @@ from src.data import (
     AirQualityLSTMDataset
 )
 from src.models.lstm import LSTMForecaster
-from src.models.transformer import TransformerForecaster
+from src.models.transformer import TransformerForecaster, build_transformer, target_stats_from_scalers, load_seed_ensemble
 
 ############################### GLOBAL PARAMETERS ###############################
 HORIZON = 6
@@ -58,15 +58,9 @@ def load_models_and_scalers(n_features_seq):
     except FileNotFoundError:
         best_lstm_params = {"hidden_size": 128, "num_layers": 2, "dropout": 0.4, "window_size": 48}
         
-    lstm_model = LSTMForecaster(
-        n_features=n_features_seq,
-        hidden_size=best_lstm_params["hidden_size"],
-        num_layers=best_lstm_params["num_layers"],
-        horizon=HORIZON,
-        dropout=best_lstm_params["dropout"],
-    )
-    lstm_model.load_state_dict(torch.load("results/models/lstm_best.pth", map_location="cpu", weights_only=True))
-    lstm_model.eval()
+    # Seed ensemble saved by train.py (or a single model for older runs)
+    build_lstm = lambda p: LSTMForecaster(n_features=n_features_seq, hidden_size=p["hidden_size"], num_layers=p["num_layers"], horizon=HORIZON, dropout=p["dropout"])
+    lstm_model = load_seed_ensemble("results/models/lstm_best.pth", best_lstm_params, n_features=n_features_seq, horizon=HORIZON, build_fn=build_lstm)
     
     # Load Transformer
     try:
@@ -75,20 +69,20 @@ def load_models_and_scalers(n_features_seq):
     except FileNotFoundError:
         best_trans_params = {"d_model": 128, "nhead": 8, "num_layers": 2, "dropout": 0.3, "window_size": 48}
         
-    transformer_model = TransformerForecaster(
-        n_features=n_features_seq,
-        d_model=best_trans_params["d_model"],
-        nhead=best_trans_params["nhead"],
-        num_layers=best_trans_params["num_layers"],
-        dropout=best_trans_params["dropout"],
-        horizon=HORIZON
-    )
-    transformer_model.load_state_dict(torch.load("results/models/transformer_best.pth", map_location="cpu", weights_only=True))
-    transformer_model.eval()
-    
-    return scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params
+    # Seed ensemble saved by train.py (or a single model for older runs)
+    transformer_model = load_seed_ensemble("results/models/transformer_best.pth", best_trans_params, n_features=n_features_seq, horizon=HORIZON)
 
-def evaluate_station(station, scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params):
+    # Load the patched Transformer if it has been trained (python -m src.train --need-patch)
+    patch_model, best_patch_params = None, None
+    if os.path.exists("results/patch_transformer_best_params.json") and os.path.exists("results/models/patch_transformer_best.pth"):
+        with open("results/patch_transformer_best_params.json", "r") as f:
+            best_patch_params = json.load(f)
+        target_stats = target_stats_from_scalers(scaler_seq, target_scaler_seq)
+        patch_model = load_seed_ensemble("results/models/patch_transformer_best.pth", best_patch_params, n_features=n_features_seq, horizon=HORIZON, need_patch=True, target_stats=target_stats)
+    
+    return scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model, best_patch_params
+
+def evaluate_station(station, scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model=None, best_patch_params=None):
     print(f"Evaluating {station}...")
     df = load_and_preprocess(location=station)
     df = add_lag_features(df, target="PM2.5", lags=[1,2,3,6,12,24], horizon=HORIZON)
@@ -171,37 +165,56 @@ def evaluate_station(station, scaler_rf, scaler_seq, target_scaler_rf, target_sc
     
     rmse_trans = float(np.sqrt(mean_squared_error(y_true_trans, y_pred_transformer)))
     mae_trans = float(mean_absolute_error(y_true_trans, y_pred_transformer))
+
+    # Patched Transformer (optional)
+    if patch_model is not None:
+        patch_window_size = best_patch_params["window_size"]
+        test_data_patch = AirQualityLSTMDataset(X=X_test_seq, y=y_test_seq, input_window=patch_window_size, horizon=HORIZON)
+        test_loader_patch = DataLoader(dataset=test_data_patch, batch_size=32, shuffle=False)
+
+        preds_patch, trues_patch = [], []
+        with torch.no_grad():
+            for x_batch, y_batch in test_loader_patch:
+                preds_patch.append(patch_model(x_batch).numpy())
+                trues_patch.append(y_batch.numpy())
+
+        y_pred_patch = np.concatenate(preds_patch)
+        y_true_patch = np.concatenate(trues_patch)
+        y_pred_patch = np.expm1(target_scaler_seq.inverse_transform(y_pred_patch.flatten().reshape(-1, 1)).reshape(y_pred_patch.shape))
+        rmse_patch = float(np.sqrt(mean_squared_error(y_true_patch, y_pred_patch)))
+        mae_patch = float(mean_absolute_error(y_true_patch, y_pred_patch))
     
-    # Save CSV of predictions and residuals (1-hour ahead)
-    n_seq = min(len(y_true_lstm), len(y_true_trans))
-    
-    naive_p = y_pred_naive[-n_seq:, 0]
-    rf_p = y_pred_rf[-n_seq:, 0]
-    true_vals = y_true_lstm[-n_seq:, 0]
-    lstm_p = y_pred_lstm[-n_seq:, 0]
-    trans_p = y_pred_transformer[-n_seq:, 0]
-    
-    df_preds = pd.DataFrame({
-        "True_PM25": true_vals,
-        "Naive_Pred": naive_p,
-        "Naive_Residual": naive_p - true_vals,
-        "RF_Pred": rf_p,
-        "RF_Residual": rf_p - true_vals,
-        "LSTM_Pred": lstm_p,
-        "LSTM_Residual": lstm_p - true_vals,
-        "Transformer_Pred": trans_p,
-        "Transformer_Residual": trans_p - true_vals,
-    })
+    # Save CSV of predictions and residuals (1-hour ahead), on the origins shared by all models.
+    # The k-th prediction of a sequence model is made at test row k + window_size - 1.
+    preds_t1 = {
+        "Naive": (0, y_pred_naive[:, 0]),
+        "RF": (0, y_pred_rf[:, 0]),
+        "LSTM": (lstm_window_size - 1, y_pred_lstm[:, 0]),
+        "Transformer": (trans_window_size - 1, y_pred_transformer[:, 0]),
+    }
+    if patch_model is not None:
+        preds_t1["Patch_Transformer"] = (patch_window_size - 1, y_pred_patch[:, 0])
+    first = max(start for start, _ in preds_t1.values())
+    last = min(start + len(p) for start, p in preds_t1.values())
+    true_vals = y_true_naive[first:last, 0]
+
+    df_preds = pd.DataFrame({"True_PM25": true_vals})
+    for name, (start, p) in preds_t1.items():
+        df_preds[f"{name}_Pred"] = p[first - start:last - start]
+        df_preds[f"{name}_Residual"] = df_preds[f"{name}_Pred"] - true_vals
     
     os.makedirs("results/station_predictions", exist_ok=True)
     df_preds.to_csv(f"results/station_predictions/{station}_predictions.csv", index=False)
     
-    return {
+    results = {
         "naive": {"RMSE": rmse_naive, "MAE": mae_naive},
         "rf": {"RMSE": rmse_rf, "MAE": mae_rf},
         "lstm": {"RMSE": rmse_lstm, "MAE": mae_lstm},
         "transformer": {"RMSE": rmse_trans, "MAE": mae_trans}
     }
+    if patch_model is not None:
+        results["patch_transformer"] = {"RMSE": rmse_patch, "MAE": mae_patch}
+    return results
 
 def main():
     # Number of features must match what was saved.
@@ -214,12 +227,13 @@ def main():
     X_dummy, _ = split_X_y_seq(dummy_df.dropna(), to_drop=FEATURE_TO_DROP + lag_columns + horizon_columns, include_PM10=INCLUDE_PM10)
     n_features_seq = X_dummy.shape[1]
     
-    scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params = load_models_and_scalers(n_features_seq)
+    scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model, best_patch_params = load_models_and_scalers(n_features_seq)
     
     results = {}
     for station in STATIONS:
         results[station] = evaluate_station(
-            station, scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params
+            station, scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params,
+            patch_model, best_patch_params
         )
         
     # Save results to JSON
@@ -233,12 +247,15 @@ def main():
     
     models = ["naive", "rf", "lstm", "transformer"]
     colors = ["#95a5a6", "#2ecc71", "#e74c3c", "#3498db"]
+    if patch_model is not None:
+        models.append("patch_transformer")
+        colors.append("#e67e22")
     x = np.arange(len(STATIONS))
-    width = 0.2
+    width = 0.8 / len(models)
     
     for i, model in enumerate(models):
         rmse_vals = [results[s][model]["RMSE"] for s in STATIONS]
-        ax.bar(x + i*width - 1.5*width, rmse_vals, width, label=model.upper(), color=colors[i], edgecolor='black')
+        ax.bar(x + (i - (len(models) - 1) / 2) * width, rmse_vals, width, label=model.upper(), color=colors[i], edgecolor='black')
         
     ax.set_ylabel("RMSE (PM2.5 µg/m³)", fontweight="bold")
     ax.set_title("Cross-Station Generalization by Rurality (Trained on Aotizhongxin)", fontsize=16, fontweight="bold")

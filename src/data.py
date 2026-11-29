@@ -68,30 +68,29 @@ def add_lag_features(
 
     return df
 
-def temporal_split(df: pd.DataFrame, train_ratio: float = 0.7, val_ratio: float = 0.15) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def temporal_split(df: pd.DataFrame, val_start: str = "2015-09-01", test_start: str = "2016-03-01") -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Split the data into training, validation, and test sets based on temporal order.
+    Split the data into training, validation, and test sets at fixed dates.
+
+    Default split (dataset: 2013-03-01 to 2017-02-28):
+    - train: 2013-03-01 -> 2015-08-31 (2.5 years);
+    - validation: 2015-09-01 -> 2016-02-29 (6 months, including the 2015-16 heating season);
+    - test: 2016-03-01 -> 2017-02-28, one full year (8,760 hours), so every season is evaluated.
 
     Args:
-        df (pd.DataFrame): The data to split.
-        train_ratio (float): The proportion of the data to use for training.
-        val_ratio (float): The proportion of the data to use for validation.
+        df (pd.DataFrame): The data to split, with a "datetime" column sorted in time.
+        val_start (str): First timestamp of the validation set.
+        test_start (str): First timestamp of the test set.
 
     Returns:
         tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]: The training, validation, and test sets.
     """
-    
-    split_index_train = int(len(df) * train_ratio)
-    split_index_val = split_index_train + int(len(df) * val_ratio)
 
-    train_idx = list(range(split_index_train))
-    val_idx = list(range(split_index_train, split_index_val))
-    test_idx = list(range(split_index_val, len(df)))
+    val_ts, test_ts = pd.Timestamp(val_start), pd.Timestamp(test_start)
+    train_df = df[df["datetime"] < val_ts]
+    val_df = df[(df["datetime"] >= val_ts) & (df["datetime"] < test_ts)]
+    test_df = df[df["datetime"] >= test_ts]
 
-    train_df = df.iloc[train_idx]
-    val_df = df.iloc[val_idx]
-    test_df = df.iloc[test_idx]
-    
     return train_df, val_df, test_df
 
 def split_X_y_seq(df: pd.DataFrame, target: str = "PM2.5", to_drop: list[str] = ["datetime", "station", "No", "day", "year"], include_PM10: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:

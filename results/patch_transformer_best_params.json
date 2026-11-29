@@ -1,0 +1,16 @@
+{
+    "lr": 0.00017834020014345918,
+    "d_model": 32,
+    "nhead": 2,
+    "num_layers": 2,
+    "dropout": 0.2777167364342601,
+    "window_size": 96,
+    "patch_len": 24,
+    "use_covariates": true,
+    "weight_decay": 3.926027059007245e-05,
+    "stride": 24,
+    "val_RMSE": 48.69225819905599,
+    "val_RMSE_std": 0.15611248914103004,
+    "optuna_trial": 24,
+    "selection": "top 8 Optuna trials re-scored on the mean validation RMSE over seeds [0, 1, 2]"
+}

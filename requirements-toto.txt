@@ -1,0 +1,18 @@
+# Separate environment for src/toto_eval.py: toto-ts pins old versions (numpy 1.26, torch 2.7, ...)
+# that conflict with requirements.txt. Install toto-ts without its pins:
+#   python -m venv env-toto
+#   env-toto/bin/pip install -r requirements-toto.txt
+#   env-toto/bin/pip install --no-deps toto-ts==0.2.0 gluonts==0.17.0
+numpy
+pandas
+scikit-learn
+torch
+einops
+jaxtyping
+rotary-embedding-torch
+safetensors
+huggingface_hub==0.36.2  # Toto's loader passes arguments removed in huggingface_hub 1.x
+lightning
+pydantic
+toolz
+tqdm

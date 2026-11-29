@@ -24,3 +24,8 @@ results/predictions/
 
 # Optuna
 optuna_*.db
+# Toto environment
+env-toto/
+
+# Archived results of earlier splits (local only)
+results_archive/

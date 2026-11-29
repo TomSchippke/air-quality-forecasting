@@ -6,6 +6,8 @@ import os
 # Timestral configuration shown in the figures (zero-shot, see src/timestral_eval.py).
 # Fixed a priori: largest model + covariates, i.e. the same information as the other models.
 TIMESTRAL_RUN = "timestral_209m_ctx512_cov"
+# Toto configuration shown in the figures (zero-shot, see src/toto_eval.py).
+TOTO_RUN = "toto_ctx512"
 
 
 def main():
@@ -26,6 +28,13 @@ def main():
             timestral_metrics = json.load(f)
         if TIMESTRAL_RUN in timestral_metrics:
             metrics["timestral"] = timestral_metrics[TIMESTRAL_RUN]
+
+    # Add the Toto zero-shot run if it has been evaluated
+    if os.path.exists("results/toto_metrics.json"):
+        with open("results/toto_metrics.json", "r") as f:
+            toto_metrics = json.load(f)
+        if TOTO_RUN in toto_metrics:
+            metrics["toto"] = toto_metrics[TOTO_RUN]
         
     # Sort models by RMSE (lowest to highest, meaning best to worst)
     sorted_metrics = sorted(metrics.items(), key=lambda item: item[1]["RMSE"])
@@ -74,6 +83,8 @@ def main():
         "LSTM": ("results/predictions/lstm_y_true.npy", "results/predictions/lstm_y_pred.npy"),
         "Transformer": ("results/predictions/transformer_y_true.npy", "results/predictions/transformer_y_pred.npy"),
         "Timestral": (f"results/predictions/{TIMESTRAL_RUN}_y_true.npy", f"results/predictions/{TIMESTRAL_RUN}_y_pred.npy"),
+        "Patch Transformer": ("results/predictions/patch_transformer_y_true.npy", "results/predictions/patch_transformer_y_pred.npy"),
+        "Toto": (f"results/predictions/{TOTO_RUN}_y_true.npy", f"results/predictions/{TOTO_RUN}_y_pred.npy"),
     }
     
     model_colors = {
@@ -82,6 +93,8 @@ def main():
         "LSTM": "#e74c3c",
         "Transformer": "#3498db",
         "Timestral": "#9b59b6",
+        "Patch Transformer": "#e67e22",
+        "Toto": "#e91e63",
     }
     
     horizons = np.arange(1, 7)
@@ -300,8 +313,24 @@ def main():
         except FileNotFoundError:
             lstm_true_res = []
             lstm_residuals = []
+
+        # Load patched Transformer predictions (None if not trained yet)
+        try:
+            patch_true_res = np.load("results/predictions/patch_transformer_y_true.npy")[:, 0]
+            patch_pred_res = np.load("results/predictions/patch_transformer_y_pred.npy")[:, 0]
+            patch_residuals = patch_pred_res - patch_true_res
+        except FileNotFoundError:
+            patch_residuals = None
+
+        # Load Toto predictions (None if not evaluated yet)
+        try:
+            toto_true_res = np.load(f"results/predictions/{TOTO_RUN}_y_true.npy")[:, 0]
+            toto_pred_res = np.load(f"results/predictions/{TOTO_RUN}_y_pred.npy")[:, 0]
+            toto_residuals = toto_pred_res - toto_true_res
+        except FileNotFoundError:
+            toto_residuals = None
         
-        fig, axes = plt.subplots(2, 3, figsize=(20, 10), sharex=True, sharey=True)
+        fig, axes = plt.subplots(2, 4, figsize=(26, 10), sharex=True, sharey=True)
         axes = axes.flatten()
         
         # Plot Naive
@@ -335,7 +364,23 @@ def main():
         axes[4].axhline(0, color='black', linestyle='--', linewidth=2)
         axes[4].set_title("Timestral (zero-shot)")
         axes[4].grid(True, alpha=0.3)
-        axes[5].axis("off")
+
+        # Plot patched Transformer
+        if patch_residuals is not None:
+            axes[5].scatter(patch_true_res, patch_residuals, alpha=0.4, label="Patch Transformer", color="#e67e22", s=15, edgecolors='none')
+            axes[5].axhline(0, color='black', linestyle='--', linewidth=2)
+            axes[5].set_title("Patch Transformer")
+            axes[5].grid(True, alpha=0.3)
+        else:
+            axes[5].axis("off")
+
+        # Plot Toto
+        if toto_residuals is not None:
+            axes[6].scatter(toto_true_res, toto_residuals, alpha=0.4, label="Toto", color="#e91e63", s=15, edgecolors='none')
+        axes[6].axhline(0, color='black', linestyle='--', linewidth=2)
+        axes[6].set_title("Toto (zero-shot)")
+        axes[6].grid(True, alpha=0.3)
+        axes[7].axis("off")
         
         fig.suptitle("Residual Analysis (1-hour ahead): Error vs True PM2.5 Value", fontsize=16, fontweight="bold")
         fig.text(0.5, 0.04, "True PM2.5 Value (µg/m³)", ha='center', fontsize=12, fontweight="bold")
@@ -348,7 +393,7 @@ def main():
         
         # 8. Residual Distribution (Histogram)
         print("Generating Residual Distribution histogram...")
-        fig, axes = plt.subplots(2, 3, figsize=(20, 10), sharex=True, sharey=True)
+        fig, axes = plt.subplots(2, 4, figsize=(26, 10), sharex=True, sharey=True)
         axes = axes.flatten()
         
         axes[0].hist(naive_residuals, bins=50, alpha=0.6, color="#95a5a6", edgecolor='black', density=True)
@@ -377,7 +422,21 @@ def main():
         axes[4].axvline(0, color='black', linestyle='--', linewidth=2)
         axes[4].set_title("Timestral (zero-shot)")
         axes[4].grid(True, alpha=0.3)
-        axes[5].axis("off")
+
+        if patch_residuals is not None:
+            axes[5].hist(patch_residuals, bins=50, alpha=0.6, color="#e67e22", edgecolor='black', density=True)
+            axes[5].axvline(0, color='black', linestyle='--', linewidth=2)
+            axes[5].set_title("Patch Transformer")
+            axes[5].grid(True, alpha=0.3)
+        else:
+            axes[5].axis("off")
+
+        if toto_residuals is not None:
+            axes[6].hist(toto_residuals, bins=50, alpha=0.6, color="#e91e63", edgecolor='black', density=True)
+        axes[6].axvline(0, color='black', linestyle='--', linewidth=2)
+        axes[6].set_title("Toto (zero-shot)")
+        axes[6].grid(True, alpha=0.3)
+        axes[7].axis("off")
         
         fig.suptitle("Distribution of Residuals (1-hour ahead)", fontsize=16, fontweight="bold")
         fig.text(0.5, 0.04, "Residual (Predicted - True)", ha='center', fontsize=12, fontweight="bold")
@@ -392,7 +451,7 @@ def main():
         print("Generating Residual Autocorrelation plot...")
         from statsmodels.graphics.tsaplots import plot_acf
         
-        fig, axes = plt.subplots(5, 1, figsize=(14, 20), sharex=True)
+        fig, axes = plt.subplots(7, 1, figsize=(14, 28), sharex=True)
         
         plot_acf(naive_residuals, lags=48, ax=axes[0], color="#95a5a6", title="Naive Residuals Autocorrelation")
         plot_acf(rf_residuals, lags=48, ax=axes[1], color="#2ecc71", title="Random Forest Residuals Autocorrelation")
@@ -401,12 +460,16 @@ def main():
         plot_acf(transformer_residuals, lags=48, ax=axes[3], color="#3498db", title="Transformer Residuals Autocorrelation")
         if timestral_residuals is not None:
             plot_acf(timestral_residuals, lags=48, ax=axes[4], color="#9b59b6", title="Timestral (zero-shot) Residuals Autocorrelation")
+        if patch_residuals is not None:
+            plot_acf(patch_residuals, lags=48, ax=axes[5], color="#e67e22", title="Patch Transformer Residuals Autocorrelation")
+        if toto_residuals is not None:
+            plot_acf(toto_residuals, lags=48, ax=axes[6], color="#e91e63", title="Toto (zero-shot) Residuals Autocorrelation")
         
         for ax in axes:
             ax.grid(True, alpha=0.3)
             ax.set_ylabel("Autocorrelation")
         
-        axes[4].set_xlabel("Lags (hours)")
+        axes[6].set_xlabel("Lags (hours)")
         plt.tight_layout()
         
         acf_plot_path = "results/figures/residuals/residuals_autocorrelation.png"
@@ -463,6 +526,53 @@ def main():
         print(f"Saved Timestral predictions plot to {timestral_plot_path}")
     except FileNotFoundError:
         print("Timestral predictions not found. Skipping Timestral plots.")
+
+    # 11. Patched Transformer Predictions
+    print("Generating Patch Transformer prediction plot...")
+    try:
+        patch_true = np.load("results/predictions/patch_transformer_y_true.npy")
+        patch_pred = np.load("results/predictions/patch_transformer_y_pred.npy")
+
+        plt.figure(figsize=(14, 6))
+        plt.plot(patch_true[:200, 0], label="True PM2.5 (t+1)", color="blue", linewidth=1.5)
+        plt.plot(patch_pred[:200, 0], label="Predicted PM2.5 (t+1)", color="red", linestyle="--", linewidth=1.5)
+        plt.title("Patch Transformer: Real vs Predicted 1-hour ahead (First 200 windows)")
+        plt.xlabel("Time Window")
+        plt.ylabel("PM2.5 (µg/m³)")
+        plt.legend()
+        plt.grid(True)
+
+        patch_plot_path = "results/figures/predictions/patch_transformer_predictions.png"
+        plt.savefig(patch_plot_path)
+        plt.close()
+        print(f"Saved Patch Transformer predictions plot to {patch_plot_path}")
+    except FileNotFoundError:
+        print("Patch Transformer predictions not found. Skipping Patch Transformer plots.")
+
+    # 12. Toto Predictions (median + 10%-90% quantile band)
+    print("Generating Toto prediction plot...")
+    try:
+        toto_true = np.load(f"results/predictions/{TOTO_RUN}_y_true.npy")
+        toto_pred = np.load(f"results/predictions/{TOTO_RUN}_y_pred.npy")
+        toto_q10 = np.load(f"results/predictions/{TOTO_RUN}_y_q10.npy")
+        toto_q90 = np.load(f"results/predictions/{TOTO_RUN}_y_q90.npy")
+
+        plt.figure(figsize=(14, 6))
+        plt.fill_between(np.arange(200), toto_q10[:200, 0], toto_q90[:200, 0], color="red", alpha=0.15, label="10%-90% quantile band")
+        plt.plot(toto_true[:200, 0], label="True PM2.5 (t+1)", color="blue", linewidth=1.5)
+        plt.plot(toto_pred[:200, 0], label="Predicted PM2.5 (t+1, median)", color="red", linestyle="--", linewidth=1.5)
+        plt.title("Toto (zero-shot): Real vs Predicted 1-hour ahead (First 200 hours)")
+        plt.xlabel("Hours")
+        plt.ylabel("PM2.5 (µg/m³)")
+        plt.legend()
+        plt.grid(True)
+
+        toto_plot_path = "results/figures/predictions/toto_predictions.png"
+        plt.savefig(toto_plot_path)
+        plt.close()
+        print(f"Saved Toto predictions plot to {toto_plot_path}")
+    except FileNotFoundError:
+        print("Toto predictions not found. Skipping Toto plots.")
 
     print("=========================================")
     print("End of figure generation.")
