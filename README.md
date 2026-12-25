@@ -79,6 +79,7 @@ Four models are benchmarked, chosen to span the complexity spectrum:
 | Model | Role | Key Properties |
 |---|---|---|
 | **Naive (Persistence)** | Baseline | Predicts the current PM2.5 value for all future horizons. Any model failing to beat this adds no value. |
+| **Ridge** | Linear baseline | Ridge regression on the Random Forest's features (lags, pollutants, weather, calendar), one linear model per horizon. Regularisation chosen by the same expanding-window CV, refit on train + val. |
 | **Random Forest** | Classical ML | Handles non-linear relationships without explicit temporal modeling. |
 | **LSTM** | Sequential deep learning | Learns temporal dependencies through gated memory cells. |
 | **Transformer** | Attention-based deep learning | Self-attention mechanism that can model long-range dependencies. |
@@ -132,13 +133,14 @@ All models are evaluated on the Aotizhongxin test year (March 2016 – February 
 |:---:|---|:---:|:---:|
 | 1 | **Timestral-209M** (zero-shot, with covariates) | **38.03** | **20.50** |
 | 2 | Random Forest | 38.51 | 21.82 |
-| 3 | Transformer (average of 3 seeds) | 39.30 | 22.09 |
-| 4 | Patch Transformer (average of 3 seeds) | 40.60 | 22.52 |
-| 5 | LSTM (average of 3 seeds) | 41.01 | 23.41 |
-| 6 | Toto (zero-shot, univariate) | 41.02 | 22.57 |
-| 7 | Naive (Persistence) | 42.14 | 22.95 |
+| 3 | Ridge (linear baseline) | 39.10 | 22.98 |
+| 4 | Transformer (average of 3 seeds) | 39.30 | 22.09 |
+| 5 | Patch Transformer (average of 3 seeds) | 40.60 | 22.52 |
+| 6 | LSTM (average of 3 seeds) | 41.01 | 23.41 |
+| 7 | Toto (zero-shot, univariate) | 41.02 | 22.57 |
+| 8 | Naive (Persistence) | 42.14 | 22.95 |
 
-> Naive, Random Forest, Timestral and Toto are evaluated on the exact same 8,754 forecast origins. The sequence models skip their first `window_size - 1` origins (LSTM and Transformer 8,737, Patch Transformer 8,653). Recomputed on the 8,653 common origins, every RMSE moves by at most 0.56 µg/m³; the top three keep their order, while the LSTM, the Patch Transformer and Toto fall within 0.25 µg/m³ of each other (40.45, 40.60, 40.68), so their order is not meaningful.
+> Naive, Ridge, Random Forest, Timestral and Toto are evaluated on the exact same 8,754 forecast origins. The sequence models skip their first `window_size - 1` origins (LSTM and Transformer 8,737, Patch Transformer 8,653). Recomputed on the 8,653 common origins, every RMSE moves by at most 0.56 µg/m³; the top three keep their order, while the LSTM, the Patch Transformer and Toto fall within 0.25 µg/m³ of each other (40.45, 40.60, 40.68), so their order is not meaningful.
 
 <p align="center">
   <img src="results/figures/metrics/metrics_comparison.png" width="70%" alt="RMSE and MAE comparison across models"/>
@@ -157,7 +159,8 @@ Breaking down performance by individual prediction horizon (t+1 through t+6) rev
 **Main observations:**
 
 - **Timestral, used zero-shot, edges out every trained model.** Its MAE gain over the Random Forest is statistically significant, but its RMSE gain is not (see [dedicated section](#zero-shot-foundation-model-timestral)).
-- **Among trained models, Random Forest leads**, ahead of all deep learning models, though the Transformer is within statistical noise. Tree-based models with well-engineered lag features can outperform deep learning architectures on time-series forecasting tasks, especially on moderate-sized datasets. Source: https://arxiv.org/abs/2207.08815
+- **A linear model is already a strong baseline.** The ridge regression on the forest's features reaches 39.10 RMSE (+7.2% over persistence), ahead of every trained network. Paired moving-block bootstrap (24 h blocks, 2,000 resamples): against the Random Forest, RMSE +0.60 µg/m³, 95% CI [−0.21, +1.46], a tie, but MAE +1.16 [+0.76, +1.59], significantly worse; against the Transformer (on its 8,737 origins), RMSE −0.18 [−1.32, +0.93], a tie, and MAE +0.89 [+0.28, +1.53], worse. Least squares targets the mean, which is what RMSE rewards: on MAE the ridge is no better than persistence (22.98 vs 22.95). By horizon it is the best trained model at t+1 (+5.1% over persistence, vs +1.4% for the forest) and falls behind the forest from t+2 (+9.0% vs +10.6% at t+6). Its regularisation is negligible (alpha = 0.001, the low end of the grid): with ~26,000 rows (train + val) and 35 features, plain least squares does not overfit.
+- **Among trained models, Random Forest leads**, ahead of all deep learning models, though the Transformer and the ridge are within statistical noise on RMSE. Tree-based models with well-engineered lag features can outperform deep learning architectures on time-series forecasting tasks, especially on moderate-sized datasets. Source: https://arxiv.org/abs/2207.08815
 - **The point-wise Transformer comes within noise of the Random Forest** (39.30 vs 38.51; paired moving-block bootstrap on RMSE: +0.8 µg/m³, 95% CI [−0.5, +2.0]). Model selection mattered as much as the architecture: Optuna's single-seed winner (validation RMSE 51.5) averaged 54.3 over 3 seeds, the level of the Naive baseline, and only tied it on test (42.18 vs 42.14). Re-scoring the 8 best trials over 3 seeds picked a stable configuration (52.6 ± 0.3 on validation), and averaging its 3 seeds gives 39.30 (one seed alone: 40.25 ± 0.77). The test set played no part in this choice. It is still 15% worse than persistence at t+1, but matches the Random Forest at t+6.
 - **The Patch Transformer fixes the t+1 weakness but gains less overall** (40.60; one seed: 40.82 ± 0.04): predicting the change from the last observed value makes persistence its starting point (−2.4% at t+1, against −15% for the Transformer), but its gain at longer horizons is smaller (+4.5% at t+6, against +10.3%). The same multi-seed selection barely changed it (40.55 before): unlike the point-wise Transformer, it hardly depends on the seed.
 - **LSTM barely beats the naive baseline** on RMSE (41.01 vs 42.14) while performing worse 
@@ -317,9 +320,10 @@ A key test of model robustness: models trained on **Aotizhongxin only** are eval
 
 **Key findings:**
 
-- **On urban stations, the Random Forest and the Transformer lead**: each has the lowest RMSE on 3 of the 6, and the Transformer's average skill over the Naive baseline on the 5 other urban sites (+7.7%) is slightly above the forest's (+7.3%). The Patch Transformer follows; the LSTM stays around the Naive level. The learned patterns generalize well within similar pollution regimes.
+- **On urban stations, the Random Forest, the ridge and the Transformer are within about 1 µg/m³ of each other**: each has the lowest RMSE on 2 of the 6, and their average skill over the Naive baseline on the 5 other urban sites is +7.3% (forest), +7.6% (ridge) and +7.7% (Transformer). The Patch Transformer follows; the LSTM stays around the Naive level. The learned patterns generalize well within similar pollution regimes.
+- **The linear baseline transfers as well as the forest**: average skill +6.6% on suburban sites (forest +6.9%) and +3.2% on rural ones (forest +2.5%), and it is the only model that beats the Naive baseline on all 12 stations, Dingling included (35.02 vs 35.37). A linear map of the current value and lags extrapolates to other pollution levels more gracefully than trees, which cannot predict outside the range seen in training.
 - **In suburban stations, the Random Forest keeps its advantage** (up to 10.3% RMSE skill over Naive on Shunyi), while the LSTM degrades most significantly (Changping: 44.6 vs 35.7 for Naive).
-- **In rural stations (Dingling, Huairou), the performance gap narrows considerably**: on Dingling the Naive baseline even beats the Random Forest (35.37 vs 35.81).
+- **In rural stations (Dingling, Huairou), the performance gap narrows considerably**: on Dingling the Naive baseline even beats the Random Forest (35.37 vs 35.81), though not the ridge (35.02).
 - **The LSTM suffers the most from domain shift**: rural stations have about half the NO2 of Aotizhongxin for only ~18% less PM2.5, so its covariates "say" clean air and it underpredicts. Its mean error at t+1 goes from −3.8 µg/m³ on Aotizhongxin to about −9 on suburban and rural sites. This aligns with its short 12 h window and "follower" behavior.
 - **The Patch Transformer degrades the most gracefully among neural networks**: per-window normalization (RevIN) and the residual on the last value make it insensitive to a station's pollution level. It stays above the Naive baseline on average in every group and beats the Random Forest on Huairou (32.90 vs 33.28). The point-wise Transformer, which reads the pollution level from the covariates, degrades out of town (average skill +0.9% on suburban and −9.4% on rural sites).
 
@@ -335,11 +339,19 @@ This project has several known limitations that present opportunities for future
 
 3. **No evaluation on future target variables**: While we evaluate on $PM_{2.5}$, we do not evaluate the model's ability to predict future values of other variables (e.g. CO, $O_3$, $\text{SO}_2$, $\text{NO}_2$) using current or past values of all available variables.
 
-4. **Extreme value prediction**: No explicit evaluation of extreme value prediction was performed. Future work could extend the evaluation to include metrics that specifically target the model's ability to predict extreme values.
+4. **Extreme value prediction**: beyond the bias above 250 µg/m³ and the residual plots, no metric specifically targets extreme values (e.g. hit rate of alert thresholds, or calibration of the prediction band during spikes).
 
 5. **Timestral is evaluated zero-shot only**: fine-tuning it on Beijing data, or giving it wind direction as a categorical covariate, could improve it further. Its cross-station generalization has not been evaluated yet.
 
 6. **Seeds and validation**: every network is the average of 3 seeds, with hyperparameters chosen on the mean validation RMSE over 3 seeds among Optuna's 8 best trials. The Optuna trials themselves were scored with a single seed, so a configuration outside that top 8 could still be better on average. The 6-month validation period is a heating season, where every model gains much more over the Naive baseline than on the test year (Patch Transformer: about 12% vs 2.9% skill), so validation scores are a good selector but a poor estimate of test performance. Rolling-origin evaluation across seasons would make both more robust.
+
+7. **Test-informed protocol changes**: every choice was made on validation, but some changes to the protocol were triggered by test results: moving from a 70/15/15 split to a full-year test (after the best validation network was the worst on test), and re-scoring Optuna's trials over 3 seeds (after the tuned Transformer only tied the Naive baseline on test). The final protocol is clean, the path to it is not entirely; a fresh test period or rolling-origin evaluation would remove that doubt.
+
+8. **Linear baselines**: a ridge regression on the forest's features is included, and ties the forest and the Transformer on RMSE. DLinear (Zeng et al., 2023), a linear model on a raw window rather than hand-made lags, is not, and would tell whether the networks' window inputs add anything over a linear map of the same window.
+
+9. **Possible pretraining contamination**: the UCI Beijing dataset is a public benchmark, so it may be part of Timestral's or Toto's pretraining corpora. This has not been verified; evaluating on a period after their training cutoff, or on stations absent from public benchmarks, would rule it out. The Timestral comparison also mixes pretraining with context length (512 h vs 12–96 h for the trained networks).
+
+10. **Label overlap at split boundaries**: targets (t+1…t+6) are built before the chronological split, so the last 6 rows of each period carry labels from the first hours of the next one (6 of about 30,000 training labels for the Random Forest). A 6-row embargo at each boundary would remove it.
 
 ---
 
@@ -359,6 +371,9 @@ air-quality-forecasting/
 │   ├── evaluate.py                   # Generate all evaluation figures
 │   ├── cross_station_eval.py         # Cross-station generalization evaluation
 │   ├── timestral_eval.py             # Zero-shot evaluation of Timestral (Mistral AI)
+│   ├── toto_eval.py                  # Zero-shot evaluation of Toto (Datadog), separate environment
+│   ├── patch_sweep.py                # Patch length / stride sweep on validation (Patch Transformer)
+│   ├── log_input_experiment.py       # Ablation: log1p(PM2.5) as Transformer input
 │   ├── download_data.sh              # Script to download raw data from UCI
 │   └── models/
 │       ├── baselines.py              # Random Forest with GridSearchCV
@@ -372,9 +387,16 @@ air-quality-forecasting/
 │   ├── metrics.json                  # RMSE/MAE for all models (Aotizhongxin)
 │   ├── cross_station_metrics.json    # RMSE/MAE across all 12 stations
 │   ├── timestral_metrics.json        # RMSE/MAE/coverage for each Timestral configuration
-│   ├── lstm_best_params.json         # Best LSTM hyperparameters from Optuna
-│   └── transformer_best_params.json  # Best Transformer hyperparameters from Optuna
+│   ├── toto_metrics.json             # RMSE/MAE/coverage for Toto
+│   ├── random_forest_grid_search_results.csv  # Full RF grid search (CV scores)
+│   ├── <net>_best_params.json        # Selected hyperparameters (lstm, transformer, patch_transformer)
+│   ├── <net>_optuna_trials.json      # All Optuna trials (single-seed validation scores)
+│   ├── <net>_rescore.json            # Top 8 trials re-scored over 3 seeds
+│   ├── <net>_seeds.json              # Test metrics of each seed and of their average
+│   ├── patch_sweep.json              # Patch length / stride sweep (validation)
+│   └── log_input_experiment.json     # log1p-input ablation
 ├── requirements.txt
+├── requirements-toto.txt             # Separate environment for Toto (conflicting pins)
 ├── LICENSE
 └── README.md
 ```
@@ -400,8 +422,10 @@ bash src/download_data.sh
 ### Running the Pipeline
 
 ```bash
-# Step 1: Train all models (RF + LSTM + Transformer) and compute metrics
+# Step 1: Train all models (RF + LSTM + Transformer) with the saved hyperparameters and compute metrics
 python -m src.train
+python -m src.train --need-patch --skip-lstm                       # Patch Transformer
+# Rerun Optuna (several hours): add --tune-lstm and/or --tune-transformer
 # Re-score Optuna's 8 best trials over 3 seeds (reads results/<model>_optuna_trials.json)
 python -m src.train --rescore-top-k 8 --skip-lstm                 # Transformer
 python -m src.train --need-patch --rescore-top-k 8 --skip-lstm    # Patch Transformer
@@ -413,16 +437,26 @@ python -m src.timestral_eval --model Timestral-209M
 python -m src.timestral_eval --model Timestral-5M --covariates
 python -m src.timestral_eval --model Timestral-209M --covariates   # ~2.5 h on CPU
 
-# Step 3: Generate all evaluation figures (predictions, residuals, comparisons)
+# Step 3: Evaluate Toto zero-shot, in its own environment (toto-ts pins conflict with requirements.txt)
+python -m venv env-toto
+env-toto/bin/pip install -r requirements-toto.txt
+env-toto/bin/pip install --no-deps toto-ts==0.2.0 gluonts==0.17.0
+env-toto/bin/python -m src.toto_eval
+
+# Step 4: Generate all evaluation figures (predictions, residuals, comparisons)
 python -m src.evaluate
 
-# Step 4: Run cross-station generalization evaluation
+# Step 5: Run cross-station generalization evaluation
 python -m src.cross_station_eval
+
+# Optional, validation-only sweep and test-labelled ablation
+python -m src.patch_sweep
+python -m src.log_input_experiment
 ```
 
-> Step 2 is optional: `src.evaluate` skips Timestral if its results are missing. The configuration shown in the figures is set by `TIMESTRAL_RUN` in `src/evaluate.py`.
+> Steps 2 and 3 are optional: `src.evaluate` skips Timestral and Toto if their results are missing. The configurations shown in the figures are set by `TIMESTRAL_RUN` and `TOTO_RUN` in `src/evaluate.py`.
 
-> **Note**: Training includes Optuna hyperparameter tuning, which can take several hours depending on hardware. Set `TUNE_LSTM = False` and `TUNE_TRANSFORMER = False` in `src/train.py` to skip tuning and use saved parameters.
+> **Note**: By default `src.train` reuses the saved hyperparameters (`results/<net>_best_params.json`) and the saved Random Forest if present. Rerunning Optuna (`--tune-lstm`, `--tune-transformer`) can take several hours depending on hardware.
 
 ---
 
