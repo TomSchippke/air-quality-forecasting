@@ -29,3 +29,6 @@ env-toto/
 
 # Archived results of earlier splits (local only)
 results_archive/
+
+# Interview / presentation material (local only)
+docs/
