@@ -4,16 +4,19 @@ This is
 
 import copy
 import json
-import math 
+import math
 import os
+
+import matplotlib.pyplot as plt
 import numpy as np
-import torch
 import optuna
 import optuna.visualization.matplotlib as optuna_vis
-import torch.nn as nn 
-import matplotlib.pyplot as plt
+import torch
+from torch import nn
 from torch.utils.data import DataLoader
+
 from src.data import AirQualityLSTMDataset
+
 
 class PositionalEncoding(nn.Module):
     '''
@@ -35,7 +38,7 @@ class PositionalEncoding(nn.Module):
         """
         super().__init__()
 
-        pe = torch.zeros(max_len, d_model) # 
+        pe = torch.zeros(max_len, d_model)
         position = torch.arange(0, max_len).unsqueeze(1).float()
         div_term = torch.exp(
             torch.arange(0, d_model, 2).float() * (-math.log(10000) / d_model)
@@ -70,6 +73,8 @@ class TransformerForecaster(nn.Module):
         dim_feedforward: int = 128,
         horizon: int = 6,
         dropout: float = 0.2,
+        residual: bool = False,
+        target_stats: dict = None,
     ):
         """
         Initialize the TransformerForecast.
@@ -82,8 +87,18 @@ class TransformerForecaster(nn.Module):
             dim_feedforward (int): Dimension of the feedforward network.
             horizon (int): Number of timesteps to predict.
             dropout (float): Dropout rate.
+            residual (bool): Whether to predict the change from the last observed value y(t) instead of the value
+                itself (anchored on y(t), as the patched Transformer). Persistence is then the starting point.
+            target_stats (dict): Required with residual (see target_stats_from_scalers), to move y(t) to the target space.
         """
         super().__init__()
+
+        self.residual = residual
+        if residual:
+            assert target_stats is not None, "residual=True needs target_stats"
+            self.target_idx = target_stats["target_idx"]
+            for name in ["x_mean", "x_std", "y_mean", "y_std"]:
+                self.register_buffer(name, torch.tensor(float(target_stats[name])))
 
         self.embedding = nn.Linear(n_features, d_model) # maps input features to d_model dimension
         self.pos_encoding = PositionalEncoding(d_model) # adds positional encoding to the input
@@ -114,11 +129,18 @@ class TransformerForecaster(nn.Module):
         Returns:
             torch.Tensor: Output tensor of shape (batch, horizon).
         """
-        x = self.embedding(x)          
+        if self.residual:
+            # y(t) in the target space: StandardScaler(log1p(PM2.5)), shape (batch, 1)
+            last_value = torch.log1p((x[:, -1, self.target_idx] * self.x_std + self.x_mean).clamp(min=0))
+            last_value = ((last_value - self.y_mean) / self.y_std).unsqueeze(-1)
+        x = self.embedding(x)
         x = self.pos_encoding(x)
-        x = self.encoder(x)           
-        last_step = x[:, -1, :]        
-        return self.fc(last_step)      
+        x = self.encoder(x)
+        last_step = x[:, -1, :]
+        out = self.fc(last_step)
+        if self.residual:
+            return last_value + out # change from y(t): persistence is the starting point
+        return out
 
 
 class PatchTransformerForecaster(nn.Module):
@@ -305,6 +327,8 @@ def build_transformer(params: dict, n_features: int, horizon: int = 6, need_patc
         num_layers=params["num_layers"],
         dropout=params["dropout"],
         horizon=horizon,
+        residual=params.get("residual", False),
+        target_stats=target_stats,
     )
 
 
@@ -387,15 +411,15 @@ def train_transformer(
     """
     
     if recall and os.path.exists(model_path):
-        print(f"=========================================")
+        print("=========================================")
         print(f"Model already existing found here: {model_path}...")
-        print(f"=========================================")
+        print("=========================================")
         model.load_state_dict(torch.load(model_path, map_location=device, weights_only=True))
         return {}
 
-    print(f"=========================================")
+    print("=========================================")
     print("Starting Transformer training...")
-    print(f"=========================================")
+    print("=========================================")
 
     model.to(device)
 
@@ -497,7 +521,7 @@ def train_transformer(
     plt.savefig(figure_path) 
     plt.close() 
 
-    print(f"=========================================")
+    print("=========================================")
     print(f"Saved transformer loss curve to {figure_path}")
     
     return history

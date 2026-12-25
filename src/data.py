@@ -2,10 +2,10 @@
 This module is used for loading and preprocessing the data.
 '''
 
-import pandas as pd 
-import numpy as np 
+import numpy as np
+import pandas as pd
+import torch
 from sklearn.preprocessing import StandardScaler
-import torch 
 
 
 def load_and_preprocess(location: str = "Aotizhongxin") -> pd.DataFrame:

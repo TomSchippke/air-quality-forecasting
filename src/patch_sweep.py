@@ -13,12 +13,25 @@ import argparse
 import json
 import os
 import time
+
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from src.data import load_and_preprocess, add_lag_features, temporal_split, split_X_y_seq, scale_features, scale_target, AirQualityLSTMDataset
-from src.models.transformer import build_transformer, train_transformer, target_stats_from_scalers
+from src.data import (
+    AirQualityLSTMDataset,
+    add_lag_features,
+    load_and_preprocess,
+    scale_features,
+    scale_target,
+    split_X_y_seq,
+    temporal_split,
+)
+from src.models.transformer import (
+    build_transformer,
+    target_stats_from_scalers,
+    train_transformer,
+)
 
 HORIZON = 6
 FEATURE_TO_DROP = ["datetime", "station", "No", "day", "year"]
@@ -86,7 +99,7 @@ for patch_len, stride in CONFIGS:
     results[key] = {
         "window_size": window, "patch_len": patch_len, "stride": stride,
         "n_patches": (window - patch_len) // stride + 1,
-        "val_origins": int(len(y_true)),
+        "val_origins": len(y_true),
         "val_loss": float(min(history["val_loss"])), # log space, on all the windows of this configuration
         "best_epoch": history["best_epoch"],
         "val_RMSE": float(np.sqrt((err ** 2).mean())),

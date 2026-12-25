@@ -1,0 +1,62 @@
+{
+  "Aotizhongxin": {
+    "naive": 42.14239996668916,
+    "transformer": 39.302730560302734,
+    "transformer_residual": 39.27125930786133
+  },
+  "Dongsi": {
+    "naive": 45.95424722003367,
+    "transformer": 43.13459014892578,
+    "transformer_residual": 42.63950729370117
+  },
+  "Tiantan": {
+    "naive": 40.378091332934595,
+    "transformer": 37.68155288696289,
+    "transformer_residual": 37.08351516723633
+  },
+  "Guanyuan": {
+    "naive": 42.225820924920924,
+    "transformer": 38.99753189086914,
+    "transformer_residual": 38.613250732421875
+  },
+  "Wanshouxigong": {
+    "naive": 44.94515692726198,
+    "transformer": 41.52144241333008,
+    "transformer_residual": 41.01447296142578
+  },
+  "Nongzhanguan": {
+    "naive": 44.13602939437794,
+    "transformer": 39.6125602722168,
+    "transformer_residual": 39.4058837890625
+  },
+  "Wanliu": {
+    "naive": 39.61123957685325,
+    "transformer": 37.784278869628906,
+    "transformer_residual": 36.912410736083984
+  },
+  "Shunyi": {
+    "naive": 45.48342496491139,
+    "transformer": 43.0928840637207,
+    "transformer_residual": 43.68757247924805
+  },
+  "Changping": {
+    "naive": 35.69337129279999,
+    "transformer": 37.645084381103516,
+    "transformer_residual": 40.3319206237793
+  },
+  "Gucheng": {
+    "naive": 43.899777942364665,
+    "transformer": 44.333003997802734,
+    "transformer_residual": 43.78205108642578
+  },
+  "Dingling": {
+    "naive": 35.36559280169379,
+    "transformer": 40.43454360961914,
+    "transformer_residual": 46.0046501159668
+  },
+  "Huairou": {
+    "naive": 35.49909899199942,
+    "transformer": 37.144039154052734,
+    "transformer_residual": 39.27719497680664
+  }
+}

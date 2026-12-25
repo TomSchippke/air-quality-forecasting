@@ -15,12 +15,20 @@ Usage: python -m src.log_input_experiment
 '''
 
 import json
-import os
+
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from src.data import load_and_preprocess, add_lag_features, temporal_split, split_X_y_seq, scale_features, scale_target, AirQualityLSTMDataset
+from src.data import (
+    AirQualityLSTMDataset,
+    add_lag_features,
+    load_and_preprocess,
+    scale_features,
+    scale_target,
+    split_X_y_seq,
+    temporal_split,
+)
 from src.models.transformer import build_transformer, train_transformer
 
 HORIZON = 6

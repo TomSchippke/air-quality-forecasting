@@ -5,14 +5,17 @@ This is a simple LSTM model for time series forecasting.
 
 import copy
 import json
-import torch 
-import torch.nn as nn 
 import os
+
 import matplotlib.pyplot as plt
 import optuna
 import optuna.visualization.matplotlib as optuna_vis
+import torch
+from torch import nn
 from torch.utils.data import DataLoader
+
 from src.data import AirQualityLSTMDataset
+
 
 class LSTMForecaster(nn.Module):
 
@@ -104,15 +107,15 @@ def train_lstm(
     """
 
     if recall and os.path.exists(model_path):
-        print(f"=========================================")
+        print("=========================================")
         print(f"Model already existing found here : {model_path}...")
-        print(f"=========================================")
+        print("=========================================")
         model.load_state_dict(torch.load(model_path, map_location=device, weights_only=True))
         return {}
 
-    print(f"=========================================")
-    print(f"Starting LSTM training...")
-    print(f"=========================================")
+    print("=========================================")
+    print("Starting LSTM training...")
+    print("=========================================")
 
     model.to(device) # move the model to the device
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
@@ -204,9 +207,9 @@ def train_lstm(
     plt.close()
     print(f"Loss curve saved in : {figure_path}")
 
-    print(f"=========================================")
-    print(f"END of LSTM training.")
-    print(f"=========================================")
+    print("=========================================")
+    print("END of LSTM training.")
+    print("=========================================")
 
     return history
 

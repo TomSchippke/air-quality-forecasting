@@ -1,32 +1,40 @@
 import argparse
-import torch
 import json
-import numpy as np
-import sys
 import os
+
 import joblib
+import numpy as np
+import torch
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+from torch.utils.data import DataLoader
+
 from src.data import (
-    load_and_preprocess, 
-    add_lag_features, 
-    temporal_split, 
-    split_X_y_seq, 
-    split_X_y_rf,
+    AirQualityLSTMDataset,
+    add_lag_features,
+    load_and_preprocess,
     scale_features,
     scale_target,
-    AirQualityLSTMDataset
+    split_X_y_rf,
+    split_X_y_seq,
+    temporal_split,
 )
-from torch.utils.data import DataLoader
+from src.models.baselines import train_random_forest, train_ridge
 from src.models.lstm import LSTMForecaster, tune_lstm
-from src.models.transformer import build_transformer, train_transformer, tune_transformer, target_stats_from_scalers, rescore_candidates, SeedEnsemble
-from src.models.baselines import train_random_forest
-from sklearn.metrics import mean_squared_error, mean_absolute_error
+from src.models.transformer import (
+    SeedEnsemble,
+    build_transformer,
+    rescore_candidates,
+    target_stats_from_scalers,
+    train_transformer,
+    tune_transformer,
+)
 
 ############################### GLOBAL PARAMETERS ###############################
 
 HORIZON = 6
 INCLUDE_PM10 = False
-TUNE_LSTM = True
-TUNE_TRANSFORMER = False
+TUNE_LSTM = False # default: reuse the saved hyperparameters; --tune-lstm reruns Optuna
+TUNE_TRANSFORMER = False # same, with --tune-transformer
 NEED_PATCH = False # True: the Transformer section trains the patched Transformer (saved as "patch_transformer")
 TRAIN_LSTM = True # False: keep the saved LSTM model and results untouched
 FEATURE_TO_DROP = ["datetime", "station", "No", "day", "year"]
@@ -43,18 +51,20 @@ parser.add_argument("--tune-lstm", action="store_true", help="Run Optuna for the
 parser.add_argument("--lstm-recipe", choices=["adam", "shared"], default="shared",
                     help="adam: Adam, constant LR, batch 16, scored on the log loss; shared: the Transformers' recipe and RMSE objective")
 parser.add_argument("--reuse-seed-models", action="store_true", help="Load the saved per-seed models instead of training them (rebuilds the seed ensemble)")
+parser.add_argument("--residual", action="store_true", help="Point-wise Transformer anchored on y(t): predicts the change from the last value (saved as \"transformer_residual\")")
 args = parser.parse_args()
 NEED_PATCH = NEED_PATCH or args.need_patch
 TUNE_TRANSFORMER = TUNE_TRANSFORMER or args.tune_transformer
 TRAIN_LSTM = TRAIN_LSTM and not args.skip_lstm
 TRAIN_TRANSFORMER = not args.skip_transformer
-TRANSFORMER_NAME = "patch_transformer" if NEED_PATCH else "transformer"
+RESIDUAL = args.residual and not NEED_PATCH # the patched Transformer is already anchored (residual=True by default)
+TRANSFORMER_NAME = "patch_transformer" if NEED_PATCH else ("transformer_residual" if RESIDUAL else "transformer")
 
 # Training protocol shared by every network (LSTM, Transformer, patched Transformer):
 # - same data as the Random Forest: epochs chosen on val, then refit on train + val;
 # - several seeds, averaged into one model (SeedEnsemble): the reported score does not depend on a lucky seed.
-# Optimiser recipe: each network keeps the one it was tuned with. Transformers: AdamW (weight decay tuned),
-# warmup + cosine schedule, gradient clipping, batch of 64. LSTM: Adam with a constant learning rate, batch of 16.
+# Optimiser recipe, shared by default: AdamW (weight decay tuned), warmup + cosine schedule, gradient clipping,
+# batch of 64. `--lstm-recipe adam` keeps the LSTM's original recipe (Adam, constant LR, batch of 16) as an ablation.
 SEEDS = [0, 1, 2]
 
 
@@ -108,14 +118,14 @@ joblib.dump(scaler_seq, "results/scalers/scaler_seq.joblib")
 joblib.dump(target_scaler_rf, "results/scalers/target_scaler_rf.joblib")
 joblib.dump(target_scaler_seq, "results/scalers/target_scaler_seq.joblib")
 
-# Datasets and Loaders are now built dynamically based on the tuned window_size
+# Sequence datasets and loaders are built later, once each network's window size is known
 
-print(f"=========================================")
+print("=========================================")
 print(f"Random Forest Features are ({len(scaler_rf.feature_names_in_)}) : {list(scaler_rf.feature_names_in_)}")
 print(f"LSTM / Transformers Features are ({len(scaler_seq.feature_names_in_)}) : {list(scaler_seq.feature_names_in_)}")
-print(f"=========================================")
-print(f"End of data preprocessing")
-print(f"=========================================")
+print("=========================================")
+print("End of data preprocessing")
+print("=========================================")
 
 
 ############################### MODEL TRAINING ###############################
@@ -125,7 +135,14 @@ rf_model = train_random_forest(
     X_test_train=np.concatenate([X_train_rf, X_val_rf], axis=0),
     y_test_train=np.concatenate([y_train_rf, y_val_rf], axis=0),
     horizon=HORIZON,
-    recall=True # Force retraining since we changed the target to 6 horizons
+    recall=True # load results/models/random_forest_best.joblib if it exists; delete it to rerun the grid search
+)
+
+## Linear baseline: ridge on the same features and data as the forest (fast, always retrained)
+ridge_model = train_ridge(
+    np.concatenate([X_train_rf, X_val_rf], axis=0),
+    np.concatenate([y_train_rf, y_val_rf], axis=0),
+    horizon=HORIZON,
 )
 
 target_stats = target_stats_from_scalers(scaler_seq, target_scaler_seq) # target scaler statistics (and inputs of the patched Transformer)
@@ -308,10 +325,12 @@ TRANSFORMER_RECIPE = {"batch_size": 64, "grad_clip": 1.0, "warmup_cosine": True,
 trans_device = "cuda" if torch.cuda.is_available() else "cpu"
 if NEED_PATCH and torch.backends.mps.is_available():
     trans_device = "mps"
-build_trans = lambda params: build_transformer(params, n_features=X_train_seq.shape[1], horizon=HORIZON, need_patch=NEED_PATCH, target_stats=target_stats)
+build_trans = lambda params: build_transformer({**params, "residual": True} if RESIDUAL else params, n_features=X_train_seq.shape[1], horizon=HORIZON, need_patch=NEED_PATCH, target_stats=target_stats)
 if TRAIN_TRANSFORMER:
     if TUNE_TRANSFORMER:
         best_trans_params = tune_transformer(
+            name=TRANSFORMER_NAME,
+            build_fn=build_trans,
             X_train=X_train_seq,
             y_train=y_train_seq,
             X_val=X_val_seq,
@@ -340,6 +359,10 @@ if TRAIN_TRANSFORMER:
             if NEED_PATCH:
                 best_trans_params = {"d_model": 64, "nhead": 4, "num_layers": 2, "dropout": 0.2, "lr": 1e-3, "window_size": 96, "patch_len": 16, "use_covariates": True}
     best_trans_params.setdefault("window_size", 48)
+    if RESIDUAL:
+        best_trans_params["residual"] = True
+        with open(params_path, "w") as f:
+            json.dump(best_trans_params, f, indent=4)
     transformer_model, seed_runs = train_seed_ensemble(TRANSFORMER_NAME, best_trans_params, build_trans, TRANSFORMER_RECIPE, trans_device, figure_path=f"results/figures/{TRANSFORMER_NAME}_loss_curve.png")
 
 
@@ -397,8 +420,12 @@ def compute_and_save(y_true, y_pred, model_name: str, scaler=None, is_log_target
 y_pred_rf = rf_model.predict(X_test_rf)
 metrics["random_forest"] = compute_and_save(y_test_rf, y_pred_rf, "rf", target_scaler_rf)
 
+### Ridge evaluation
+metrics["ridge"] = compute_and_save(y_test_rf, ridge_model.predict(X_test_rf), "ridge", target_scaler_rf)
+
 print("Generating Random Forest Feature Importance plot...")
 import matplotlib.pyplot as plt
+
 feature_names = scaler_rf.feature_names_in_
 importances = rf_model.feature_importances_
 indices = np.argsort(importances)[::-1]

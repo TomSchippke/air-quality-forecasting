@@ -1,7 +1,8 @@
 import json
-import numpy as np
-import matplotlib.pyplot as plt
 import os
+
+import matplotlib.pyplot as plt
+import numpy as np
 
 # Timestral configuration shown in the figures (zero-shot, see src/timestral_eval.py).
 # Fixed a priori: largest model + covariates, i.e. the same information as the other models.
@@ -80,6 +81,7 @@ def main():
     model_files = {
         "Naive": ("results/predictions/naive_y_true.npy", "results/predictions/naive_y_pred.npy"),
         "Random Forest": ("results/predictions/rf_y_true.npy", "results/predictions/rf_y_pred.npy"),
+        "Ridge": ("results/predictions/ridge_y_true.npy", "results/predictions/ridge_y_pred.npy"),
         "LSTM": ("results/predictions/lstm_y_true.npy", "results/predictions/lstm_y_pred.npy"),
         "Transformer": ("results/predictions/transformer_y_true.npy", "results/predictions/transformer_y_pred.npy"),
         "Timestral": (f"results/predictions/{TIMESTRAL_RUN}_y_true.npy", f"results/predictions/{TIMESTRAL_RUN}_y_pred.npy"),
@@ -90,6 +92,7 @@ def main():
     model_colors = {
         "Naive": "#95a5a6",
         "Random Forest": "#2ecc71",
+        "Ridge": "#7f8c8d",
         "LSTM": "#e74c3c",
         "Transformer": "#3498db",
         "Timestral": "#9b59b6",
@@ -297,6 +300,10 @@ def main():
         naive_pred_res = np.load("results/predictions/naive_y_pred.npy")[:, 0]
         naive_residuals = naive_pred_res - naive_true_res
         
+        # Load Ridge (linear baseline) predictions
+        ridge_true_res = np.load("results/predictions/ridge_y_true.npy")[:, 0]
+        ridge_residuals = np.load("results/predictions/ridge_y_pred.npy")[:, 0] - ridge_true_res
+
         # Load Timestral predictions (None if not evaluated yet)
         try:
             timestral_true_res = np.load(f"results/predictions/{TIMESTRAL_RUN}_y_true.npy")[:, 0]
@@ -380,7 +387,12 @@ def main():
         axes[6].axhline(0, color='black', linestyle='--', linewidth=2)
         axes[6].set_title("Toto (zero-shot)")
         axes[6].grid(True, alpha=0.3)
-        axes[7].axis("off")
+
+        # Plot Ridge
+        axes[7].scatter(ridge_true_res, ridge_residuals, alpha=0.4, label="Ridge", color="#7f8c8d", s=15, edgecolors='none')
+        axes[7].axhline(0, color='black', linestyle='--', linewidth=2)
+        axes[7].set_title("Ridge (linear baseline)")
+        axes[7].grid(True, alpha=0.3)
         
         fig.suptitle("Residual Analysis (1-hour ahead): Error vs True PM2.5 Value", fontsize=16, fontweight="bold")
         fig.text(0.5, 0.04, "True PM2.5 Value (µg/m³)", ha='center', fontsize=12, fontweight="bold")
@@ -436,7 +448,11 @@ def main():
         axes[6].axvline(0, color='black', linestyle='--', linewidth=2)
         axes[6].set_title("Toto (zero-shot)")
         axes[6].grid(True, alpha=0.3)
-        axes[7].axis("off")
+
+        axes[7].hist(ridge_residuals, bins=50, alpha=0.6, color="#7f8c8d", edgecolor='black', density=True)
+        axes[7].axvline(0, color='black', linestyle='--', linewidth=2)
+        axes[7].set_title("Ridge (linear baseline)")
+        axes[7].grid(True, alpha=0.3)
         
         fig.suptitle("Distribution of Residuals (1-hour ahead)", fontsize=16, fontweight="bold")
         fig.text(0.5, 0.04, "Residual (Predicted - True)", ha='center', fontsize=12, fontweight="bold")
@@ -451,7 +467,7 @@ def main():
         print("Generating Residual Autocorrelation plot...")
         from statsmodels.graphics.tsaplots import plot_acf
         
-        fig, axes = plt.subplots(7, 1, figsize=(14, 28), sharex=True)
+        fig, axes = plt.subplots(8, 1, figsize=(14, 32), sharex=True)
         
         plot_acf(naive_residuals, lags=48, ax=axes[0], color="#95a5a6", title="Naive Residuals Autocorrelation")
         plot_acf(rf_residuals, lags=48, ax=axes[1], color="#2ecc71", title="Random Forest Residuals Autocorrelation")
@@ -464,12 +480,13 @@ def main():
             plot_acf(patch_residuals, lags=48, ax=axes[5], color="#e67e22", title="Patch Transformer Residuals Autocorrelation")
         if toto_residuals is not None:
             plot_acf(toto_residuals, lags=48, ax=axes[6], color="#e91e63", title="Toto (zero-shot) Residuals Autocorrelation")
+        plot_acf(ridge_residuals, lags=48, ax=axes[7], color="#7f8c8d", title="Ridge (linear baseline) Residuals Autocorrelation")
         
         for ax in axes:
             ax.grid(True, alpha=0.3)
             ax.set_ylabel("Autocorrelation")
         
-        axes[6].set_xlabel("Lags (hours)")
+        axes[7].set_xlabel("Lags (hours)")
         plt.tight_layout()
         
         acf_plot_path = "results/figures/residuals/residuals_autocorrelation.png"

@@ -15,14 +15,15 @@ import argparse
 import json
 import os
 import time
+
 import numpy as np
 import torch
-from sklearn.metrics import mean_squared_error, mean_absolute_error
+from sklearn.metrics import mean_absolute_error, mean_squared_error
 from toto.data.util.dataset import MaskedTimeseries
 from toto.inference.forecaster import TotoForecaster
 from toto.model.toto import Toto
 
-from src.data import load_and_preprocess, add_lag_features, temporal_split
+from src.data import add_lag_features, load_and_preprocess, temporal_split
 
 ############################### GLOBAL PARAMETERS ###############################
 
@@ -136,7 +137,7 @@ def main():
         "MAE_per_horizon": [float(mean_absolute_error(y_true[:, h], y_pred[:, h])) for h in range(HORIZON)],
         # Share of true values inside the 10%-90% quantile band (nominal: 80%)
         "coverage_80": float(np.mean((y_true >= y_q10) & (y_true <= y_q90))),
-        "n_origins": int(len(origins)),
+        "n_origins": len(origins),
         "num_samples": args.num_samples,
         "inference_seconds": round(elapsed, 1),
         "device": device,

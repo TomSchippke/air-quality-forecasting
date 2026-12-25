@@ -1,23 +1,27 @@
 import json
+import os
+
+import joblib
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import joblib
 import torch
-import os
-import matplotlib.pyplot as plt
-from sklearn.metrics import mean_squared_error, mean_absolute_error
+from sklearn.metrics import mean_absolute_error, mean_squared_error
 from torch.utils.data import DataLoader
 
 from src.data import (
-    load_and_preprocess, 
-    add_lag_features, 
-    temporal_split, 
-    split_X_y_seq, 
+    AirQualityLSTMDataset,
+    add_lag_features,
+    load_and_preprocess,
     split_X_y_rf,
-    AirQualityLSTMDataset
+    split_X_y_seq,
+    temporal_split,
 )
 from src.models.lstm import LSTMForecaster
-from src.models.transformer import TransformerForecaster, build_transformer, target_stats_from_scalers, load_seed_ensemble
+from src.models.transformer import (
+    load_seed_ensemble,
+    target_stats_from_scalers,
+)
 
 ############################### GLOBAL PARAMETERS ###############################
 HORIZON = 6
@@ -48,8 +52,9 @@ def load_models_and_scalers(n_features_seq):
     target_scaler_rf = joblib.load("results/scalers/target_scaler_rf.joblib")
     target_scaler_seq = joblib.load("results/scalers/target_scaler_seq.joblib")
     
-    # Load RF
+    # Load RF and the linear baseline (same features)
     rf_model = joblib.load("results/models/random_forest_best.joblib")
+    ridge_model = joblib.load("results/models/ridge.joblib")
     
     # Load LSTM
     try:
@@ -80,9 +85,9 @@ def load_models_and_scalers(n_features_seq):
         target_stats = target_stats_from_scalers(scaler_seq, target_scaler_seq)
         patch_model = load_seed_ensemble("results/models/patch_transformer_best.pth", best_patch_params, n_features=n_features_seq, horizon=HORIZON, need_patch=True, target_stats=target_stats)
     
-    return scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model, best_patch_params
+    return scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, ridge_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model, best_patch_params
 
-def evaluate_station(station, scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model=None, best_patch_params=None):
+def evaluate_station(station, scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, ridge_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model=None, best_patch_params=None):
     print(f"Evaluating {station}...")
     df = load_and_preprocess(location=station)
     df = add_lag_features(df, target="PM2.5", lags=[1,2,3,6,12,24], horizon=HORIZON)
@@ -118,6 +123,12 @@ def evaluate_station(station, scaler_rf, scaler_seq, target_scaler_rf, target_sc
         y_pred_rf = target_scaler_rf.inverse_transform(y_pred_rf)
     rmse_rf = float(np.sqrt(mean_squared_error(y_test_rf, y_pred_rf)))
     mae_rf = float(mean_absolute_error(y_test_rf, y_pred_rf))
+
+    # RIDGE (linear baseline, same features and target scaling as the forest)
+    y_pred_ridge = ridge_model.predict(X_test_rf)
+    y_pred_ridge = target_scaler_rf.inverse_transform(y_pred_ridge.reshape(-1, 1)).reshape(y_pred_ridge.shape)
+    rmse_ridge = float(np.sqrt(mean_squared_error(y_test_rf, y_pred_ridge)))
+    mae_ridge = float(mean_absolute_error(y_test_rf, y_pred_ridge))
     
     # DEEP LEARNING (LSTM + Transformer)
     lstm_window_size = best_lstm_params.get("window_size", 48)
@@ -189,6 +200,7 @@ def evaluate_station(station, scaler_rf, scaler_seq, target_scaler_rf, target_sc
     preds_t1 = {
         "Naive": (0, y_pred_naive[:, 0]),
         "RF": (0, y_pred_rf[:, 0]),
+        "Ridge": (0, y_pred_ridge[:, 0]),
         "LSTM": (lstm_window_size - 1, y_pred_lstm[:, 0]),
         "Transformer": (trans_window_size - 1, y_pred_transformer[:, 0]),
     }
@@ -209,6 +221,7 @@ def evaluate_station(station, scaler_rf, scaler_seq, target_scaler_rf, target_sc
     results = {
         "naive": {"RMSE": rmse_naive, "MAE": mae_naive},
         "rf": {"RMSE": rmse_rf, "MAE": mae_rf},
+        "ridge": {"RMSE": rmse_ridge, "MAE": mae_ridge},
         "lstm": {"RMSE": rmse_lstm, "MAE": mae_lstm},
         "transformer": {"RMSE": rmse_trans, "MAE": mae_trans}
     }
@@ -227,12 +240,12 @@ def main():
     X_dummy, _ = split_X_y_seq(dummy_df.dropna(), to_drop=FEATURE_TO_DROP + lag_columns + horizon_columns, include_PM10=INCLUDE_PM10)
     n_features_seq = X_dummy.shape[1]
     
-    scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model, best_patch_params = load_models_and_scalers(n_features_seq)
+    scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, ridge_model, lstm_model, transformer_model, best_lstm_params, best_trans_params, patch_model, best_patch_params = load_models_and_scalers(n_features_seq)
     
     results = {}
     for station in STATIONS:
         results[station] = evaluate_station(
-            station, scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, lstm_model, transformer_model, best_lstm_params, best_trans_params,
+            station, scaler_rf, scaler_seq, target_scaler_rf, target_scaler_seq, rf_model, ridge_model, lstm_model, transformer_model, best_lstm_params, best_trans_params,
             patch_model, best_patch_params
         )
         
@@ -245,8 +258,8 @@ def main():
     # Plotting RMSE
     fig, ax = plt.subplots(figsize=(14, 8))
     
-    models = ["naive", "rf", "lstm", "transformer"]
-    colors = ["#95a5a6", "#2ecc71", "#e74c3c", "#3498db"]
+    models = ["naive", "rf", "ridge", "lstm", "transformer"]
+    colors = ["#95a5a6", "#2ecc71", "#7f8c8d", "#e74c3c", "#3498db"]
     if patch_model is not None:
         models.append("patch_transformer")
         colors.append("#e67e22")
@@ -270,7 +283,7 @@ def main():
     ax.axvline(x=suburban_end, color='black', linestyle='--', linewidth=1.5)
     
     max_ylim = ax.get_ylim()[1]
-    ax.text(urban_end / 2 - 0.5, max_ylim * 0.95, 'URBAIN', ha='center', va='top', fontsize=12, fontweight='bold', bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', boxstyle='round,pad=0.2'))
+    ax.text(urban_end / 2 - 0.5, max_ylim * 0.95, 'URBAN', ha='center', va='top', fontsize=12, fontweight='bold', bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', boxstyle='round,pad=0.2'))
     ax.text(urban_end + len(SUBURBAN_STATIONS) / 2, max_ylim * 0.95, 'SUBURBAN', ha='center', va='top', fontsize=12, fontweight='bold', bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', boxstyle='round,pad=0.2'))
     ax.text(suburban_end + len(RURAL_STATIONS) / 2, max_ylim * 0.95, 'RURAL', ha='center', va='top', fontsize=12, fontweight='bold', bbox=dict(facecolor='white', alpha=0.8, edgecolor='none', boxstyle='round,pad=0.2'))
 
